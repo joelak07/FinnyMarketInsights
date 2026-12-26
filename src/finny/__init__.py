@@ -1,0 +1,1 @@
+"""Consumer market insights platform."""

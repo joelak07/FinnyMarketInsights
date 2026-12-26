@@ -1,0 +1,75 @@
+apiVersion: v3.1.0
+kind: DataContract
+id: product-list
+name: Product list
+version: 1.0.0
+status: active
+description:
+  purpose: A full list of products, delivered as one file per day. Changes between files give the product history.
+schema:
+  - name: product_list
+    logicalType: object
+    physicalType: file
+    properties:
+      - name: file_date
+        logicalType: date
+        required: true
+        primaryKey: true
+        primaryKeyPosition: 1
+        description: Day the file describes.
+      - name: product_id
+        logicalType: string
+        required: true
+        primaryKey: true
+        primaryKeyPosition: 2
+        description: Stable product code.
+        quality:
+          - id: product_id_format
+            metric: invalidValues
+            arguments:
+              pattern: '^P[0-9]{5}$'
+            mustBe: 0
+            severity: error
+      - name: product_name
+        logicalType: string
+        required: true
+        description: Name on the shelf.
+        logicalTypeOptions:
+          minLength: 1
+      - name: brand
+        logicalType: string
+        required: true
+        description: Brand name.
+        logicalTypeOptions:
+          minLength: 1
+      - name: owner
+        logicalType: string
+        required: true
+        description: Company that owns the brand.
+        logicalTypeOptions:
+          minLength: 1
+      - name: category
+        logicalType: string
+        required: true
+        description: Category the product is reported under on this day.
+        quality:
+          - id: category_known
+            metric: invalidValues
+            arguments:
+              validValues: [Shampoo, Body wash, Face cream, Sunscreen]
+            mustBe: 0
+            severity: error
+      - name: pack_size_ml
+        logicalType: integer
+        required: true
+        description: Pack size in millilitres.
+        logicalTypeOptions:
+          minimum: 1
+      - name: launch_date
+        logicalType: date
+        required: true
+        description: First day on sale.
+slaProperties:
+  - property: frequency
+    value: 1
+    unit: d

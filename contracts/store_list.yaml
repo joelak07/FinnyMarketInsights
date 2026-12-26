@@ -1,0 +1,54 @@
+apiVersion: v3.1.0
+kind: DataContract
+id: store-list
+name: Store list
+version: 1.0.0
+status: active
+description:
+  purpose: The stores covered by the market, with their retailer and region.
+schema:
+  - name: store_list
+    logicalType: object
+    physicalType: file
+    properties:
+      - name: store_id
+        logicalType: string
+        required: true
+        primaryKey: true
+        primaryKeyPosition: 1
+        description: Stable store code.
+        quality:
+          - id: store_id_format
+            metric: invalidValues
+            arguments:
+              pattern: '^S[0-9]{3}$'
+            mustBe: 0
+            severity: error
+      - name: retailer_id
+        logicalType: string
+        required: true
+        description: Retailer that runs the store.
+        quality:
+          - id: retailer_id_format
+            metric: invalidValues
+            arguments:
+              pattern: '^R[0-9]{2}$'
+            mustBe: 0
+            severity: error
+      - name: retailer_name
+        logicalType: string
+        required: true
+        description: Retailer name.
+        logicalTypeOptions:
+          minLength: 1
+      - name: region
+        logicalType: string
+        required: true
+        description: US region of the store.
+        quality:
+          - id: region_known
+            metric: invalidValues
+            arguments:
+              validValues: [Northeast, Midwest, South, West]
+            mustBe: 0
+            severity: error

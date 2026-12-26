@@ -1,0 +1,71 @@
+apiVersion: v3.1.0
+kind: DataContract
+id: price-change
+name: Price changes
+version: 1.0.0
+status: active
+description:
+  purpose: Every change to a product's shelf price at a retailer, including the start and end of promotions.
+schema:
+  - name: price_change
+    logicalType: object
+    physicalType: topic
+    properties:
+      - name: event_id
+        logicalType: string
+        required: true
+        primaryKey: true
+        primaryKeyPosition: 1
+        description: Unique per event. Used to remove duplicates.
+      - name: event_time
+        logicalType: timestamp
+        required: true
+        description: When the new price took effect, in UTC.
+      - name: product_id
+        logicalType: string
+        required: true
+        description: Product whose price changed.
+        quality:
+          - id: product_id_format
+            metric: invalidValues
+            arguments:
+              pattern: '^P[0-9]{5}$'
+            mustBe: 0
+            severity: error
+      - name: retailer_id
+        logicalType: string
+        required: true
+        description: Retailer where the price changed.
+        quality:
+          - id: retailer_id_format
+            metric: invalidValues
+            arguments:
+              pattern: '^R[0-9]{2}$'
+            mustBe: 0
+            severity: error
+      - name: new_price
+        logicalType: number
+        physicalType: decimal(10,2)
+        required: true
+        description: Shelf price in USD from event_time onwards.
+        logicalTypeOptions:
+          exclusiveMinimum: 0
+      - name: on_promotion
+        logicalType: boolean
+        required: true
+        description: Whether the new price is a promotion.
+      - name: currency
+        logicalType: string
+        required: true
+        description: Always USD.
+        quality:
+          - id: currency_is_usd
+            metric: invalidValues
+            arguments:
+              validValues: [USD]
+            mustBe: 0
+            severity: error
+slaProperties:
+  - property: latency
+    value: 5
+    unit: m

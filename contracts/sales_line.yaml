@@ -1,0 +1,93 @@
+apiVersion: v3.1.0
+kind: DataContract
+id: sales-line
+name: Sales lines
+version: 1.0.0
+status: active
+description:
+  purpose: One row per product on a receipt, for sales and returns from every retailer in the market.
+schema:
+  - name: sales_line
+    logicalType: object
+    physicalType: topic
+    properties:
+      - name: event_id
+        logicalType: string
+        required: true
+        primaryKey: true
+        primaryKeyPosition: 1
+        description: Unique per event. Used to remove duplicates.
+      - name: event_time
+        logicalType: timestamp
+        required: true
+        description: When the sale or return happened, in UTC.
+      - name: receipt_id
+        logicalType: string
+        required: true
+        description: Groups the products bought together.
+      - name: store_id
+        logicalType: string
+        required: true
+        description: Store where it happened. Matches store_list.
+        quality:
+          - id: store_id_format
+            metric: invalidValues
+            arguments:
+              pattern: '^S[0-9]{3}$'
+            mustBe: 0
+            severity: error
+      - name: product_id
+        logicalType: string
+        required: true
+        description: Product sold. Matches product_list, which may arrive later.
+        quality:
+          - id: product_id_format
+            metric: invalidValues
+            arguments:
+              pattern: '^P[0-9]{5}$'
+            mustBe: 0
+            severity: error
+      - name: line_type
+        logicalType: string
+        required: true
+        description: Whether the line is a sale or a return.
+        quality:
+          - id: line_type_known
+            metric: invalidValues
+            arguments:
+              validValues: [sale, return]
+            mustBe: 0
+            severity: error
+      - name: quantity
+        logicalType: integer
+        required: true
+        description: Units sold or returned. Always positive; line_type gives the direction.
+        logicalTypeOptions:
+          minimum: 1
+          maximum: 100
+      - name: unit_price
+        logicalType: number
+        physicalType: decimal(10,2)
+        required: true
+        description: Price paid per unit in USD, after any promotion.
+        logicalTypeOptions:
+          exclusiveMinimum: 0
+      - name: on_promotion
+        logicalType: boolean
+        required: true
+        description: Whether the product was on promotion at this retailer.
+      - name: currency
+        logicalType: string
+        required: true
+        description: Always USD.
+        quality:
+          - id: currency_is_usd
+            metric: invalidValues
+            arguments:
+              validValues: [USD]
+            mustBe: 0
+            severity: error
+slaProperties:
+  - property: latency
+    value: 5
+    unit: m

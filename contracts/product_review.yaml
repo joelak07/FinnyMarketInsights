@@ -1,0 +1,71 @@
+apiVersion: v3.1.0
+kind: DataContract
+id: product-review
+name: Product reviews
+version: 1.0.0
+status: active
+description:
+  purpose: Customer reviews with a star rating and written text.
+schema:
+  - name: product_review
+    logicalType: object
+    physicalType: topic
+    properties:
+      - name: review_id
+        logicalType: string
+        required: true
+        primaryKey: true
+        primaryKeyPosition: 1
+        description: Unique per review. Used to remove duplicates.
+      - name: event_time
+        logicalType: timestamp
+        required: true
+        description: When the review was posted, in UTC.
+      - name: product_id
+        logicalType: string
+        required: true
+        description: Product reviewed. Matches product_list, which may arrive later.
+        quality:
+          - id: product_id_format
+            metric: invalidValues
+            arguments:
+              pattern: '^P[0-9]{5}$'
+            mustBe: 0
+            severity: error
+      - name: retailer_id
+        logicalType: string
+        required: true
+        description: Retailer where the review was posted.
+        quality:
+          - id: retailer_id_format
+            metric: invalidValues
+            arguments:
+              pattern: '^R[0-9]{2}$'
+            mustBe: 0
+            severity: error
+      - name: reviewer_id
+        logicalType: string
+        required: true
+        description: Random ID. Never a name, email address or account number.
+      - name: rating
+        logicalType: integer
+        required: true
+        description: Stars from 1 (worst) to 5 (best).
+        logicalTypeOptions:
+          minimum: 1
+          maximum: 5
+      - name: review_text
+        logicalType: string
+        required: true
+        description: What the customer wrote.
+        logicalTypeOptions:
+          minLength: 1
+          maxLength: 2000
+      - name: verified_purchase
+        logicalType: boolean
+        required: true
+        description: Whether the retailer confirmed the purchase.
+slaProperties:
+  - property: latency
+    value: 5
+    unit: m
