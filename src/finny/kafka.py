@@ -14,8 +14,9 @@ from confluent_kafka.serialization import MessageField, SerializationContext
 
 from finny.contracts import Contract
 
-BOOTSTRAP = os.environ.get("FINNY_KAFKA", "localhost:9092")
-REGISTRY = os.environ.get("FINNY_REGISTRY", "http://localhost:8081")
+# Not "localhost": Windows tries IPv6 first, but Docker publishes these ports on IPv4 only.
+BOOTSTRAP = os.environ.get("FINNY_KAFKA", "127.0.0.1:9092")
+REGISTRY = os.environ.get("FINNY_REGISTRY", "http://127.0.0.1:8081")
 PARTITIONS = 3
 RETENTION_MS = 7 * 86_400_000
 

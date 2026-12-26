@@ -55,10 +55,12 @@ truststore==0.10.5 ; sys_platform != 'emscripten'
     # via
     #   httpcore2
     #   httpx2
-typing-extensions==4.16.0 ; (python_full_version < '3.15' and sys_platform != 'emscripten') or (python_full_version < '3.13' and sys_platform == 'emscripten')
+typing-extensions==4.16.0 ; python_full_version < '3.13' or (python_full_version >= '3.13' and python_full_version < '3.15' and sys_platform != 'emscripten')
     # via
     #   anyio
     #   authlib
     #   httpx2
+tzdata==2026.6 ; sys_platform == 'win32'
+    # via finny (pyproject.toml)
 urllib3==2.8.1
     # via requests
