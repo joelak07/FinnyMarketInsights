@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from typing import Any
 
@@ -63,6 +64,23 @@ def register(client: SchemaRegistryClient, contract: Contract, avro_json: str | 
         if error.http_status_code == 409:
             raise IncompatibleSchema(f"{name}: {error.error_message}") from error
         raise
+
+
+def writer_schema(client: SchemaRegistryClient, schema_id: int, name: str) -> tuple[str, str]:
+    """Return the schema a message was written with, or an empty string and the reason.
+
+    If the registry can't be reached this raises. Good records must wait, not be rejected.
+    """
+    try:
+        schema = client.get_schema(schema_id)
+    except SchemaRegistryError as error:
+        if error.http_status_code == 404:
+            return "", f"unreadable: schema {schema_id} is not registered"
+        raise
+    parsed = json.loads(schema.schema_str) if schema.schema_type == "AVRO" else None
+    if not isinstance(parsed, dict) or parsed.get("name") != name:
+        return "", f"unreadable: schema {schema_id} is not for {name}"
+    return schema.schema_str, ""
 
 
 class Publisher:

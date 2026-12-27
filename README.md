@@ -4,7 +4,8 @@ FinnyMarketInsights shows a Consumer Market Insights analyst which products, bra
 are winning in a market, and why. It processes live sales and customer reviews from a simulated
 US personal care market, runs offline on one PC, and uses only free tools.
 
-Phase 1 is in place: the market generator, data contracts, Kafka and a schema registry. The
+Phases 1 and 2 are in place: the market generator, data contracts, Kafka, a schema registry, and
+a Spark job that sorts every message into Delta Lake tables. The
 [design](docs/architecture.md) covers the full platform, including the parts not built yet.
 
 ## Run it
@@ -28,7 +29,7 @@ docker compose logs -f generator
 ```
 
 The second command writes 21 months of sales, reviews and prices to `data/`, about 330 MB. The
-third starts Kafka and the live stream. One simulated hour passes each minute, so the log shows
+third starts Kafka, the live stream and Spark. One simulated hour passes each minute, so the log shows
 a finished day every 24 minutes. To go faster, set `SPEED=3600` in a file named `.env` and run
 `docker compose up -d` again, and a day takes 24 seconds.
 
@@ -39,7 +40,8 @@ docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-s
 ```
 
 Stop with `docker compose stop`. The stream continues from the same place next time. To start
-again from the first live day, run `docker compose down -v` and delete `data/state`.
+again from the first live day, run `docker compose down -v` and delete `data/state` and
+`data/answer_key/injected.jsonl`.
 
 ## Cause a problem on purpose
 
@@ -53,8 +55,28 @@ Run these while the stack is up:
 | `docker compose run --rm finny inject unknown-product` | Sends 20 sales of a product that isn't on the list |
 | `docker compose run --rm finny inject repeated-day` | Sends one retailer's previous day again |
 
-Until phase 2 is built, broken, late and repeated records simply arrive in Kafka. Spark will
-handle them.
+Spark checks every message against its contract. Good records go to the clean table, repeats to
+duplicates, and broken ones to quarantine with the reason. To see the counts and confirm that
+nothing was lost or counted twice:
+
+```
+docker compose run --rm check
+```
+
+## Stop Spark in the middle of its work
+
+This makes Spark die just after it writes the clean table, before the batch is finished:
+
+```
+docker compose stop spark
+docker compose run --rm --no-deps spark stream --once --crash-after clean
+docker compose up -d spark
+docker compose run --rm check
+```
+
+Spark repeats the unfinished batch, and the check still balances. `--crash-after` also accepts
+`raw`, `duplicates` and `quarantine`. The crash needs new messages to work on, so let the
+generator run for a while first.
 
 ## Develop
 
@@ -65,4 +87,14 @@ uv sync
 uv run pytest -m "not kafka"
 docker compose up -d --wait kafka schema-registry
 uv run pytest -m kafka
+```
+
+The Spark tests run in a container, because Spark needs extra files to run on Windows. The second
+command compares the real tables with the generator's answer key. Before running it, stop the
+generator and give Spark a minute to catch up.
+
+```
+docker compose build spark
+docker compose run --rm spark-test -m spark
+docker compose run --rm spark-test -m lake
 ```

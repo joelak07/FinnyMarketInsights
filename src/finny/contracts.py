@@ -1,8 +1,8 @@
 """Read the data contracts and derive everything else from them.
 
 The YAML files in contracts/ are the only place a field or rule is defined. This
-module turns them into Avro schemas for Kafka, Arrow schemas for files, and
-row-level checks.
+module turns them into Avro schemas for Kafka, Arrow schemas for files, row-level
+checks, and the columns and checks that Spark uses.
 """
 
 from __future__ import annotations
@@ -83,6 +83,23 @@ class Contract:
             pa.field(f["name"], _arrow_type(f), nullable=not f.get("required")) for f in self.fields
         )
 
+    @property
+    def spark_columns(self) -> str:
+        """The contract's fields as column definitions for a Spark table."""
+        return ", ".join(
+            f"{f['name']} {_spark_type(f)}{' NOT NULL' if f.get('required') else ''}"
+            f" COMMENT {_sql_text(f.get('description', ''))}"
+            for f in self.fields
+        )
+
+    def spark_violations(self, record: str) -> str:
+        """The same checks as violations(), as Spark SQL that returns an array of reasons.
+
+        Avro has already enforced the types and refused unknown fields.
+        """
+        checks = [check for f in self.fields for check in _spark_checks(f, f"{record}.{f['name']}")]
+        return f"filter(array({', '.join(checks)}), reason -> reason IS NOT NULL)"
+
     def violations(self, record: dict[str, Any]) -> list[str]:
         """Return the reasons a record breaks the contract. An empty list means it passes."""
         reasons = []
@@ -127,6 +144,65 @@ def _arrow_type(field: dict[str, Any]) -> pa.DataType:
     }[kind]
 
 
+def _spark_type(field: dict[str, Any]) -> str:
+    kind = field["logicalType"]
+    if kind == "number":
+        return "DECIMAL({},{})".format(*_decimal_args(field))
+    return {
+        "string": "STRING",
+        "integer": "BIGINT",
+        "boolean": "BOOLEAN",
+        "timestamp": "TIMESTAMP",
+        "date": "DATE",
+    }[kind]
+
+
+def _sql_text(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n")
+    return f"'{escaped}'"
+
+
+def _spark_checks(field: dict[str, Any], column: str) -> list[str]:
+    """One SQL expression per rule: the reason if the rule is broken, otherwise null."""
+    name = field["name"]
+    limits = field.get("logicalTypeOptions", {})
+    trimmed = f"regexp_replace({column}, {_sql_text(r'(?U)^\s+|\s+$')}, '')"
+    rules = []
+    if field.get("required"):
+        rules.append((f"{column} IS NULL", "missing"))
+    if "minimum" in limits:
+        rules.append((f"{column} < {limits['minimum']}", f"below {limits['minimum']}"))
+    if "maximum" in limits:
+        rules.append((f"{column} > {limits['maximum']}", f"above {limits['maximum']}"))
+    if "exclusiveMinimum" in limits:
+        low = limits["exclusiveMinimum"]
+        rules.append((f"{column} <= {low}", f"must be above {low}"))
+    if "minLength" in limits:
+        rules.append((f"length({trimmed}) < {limits['minLength']}", "too short"))
+    if "maxLength" in limits:
+        rules.append((f"length({column}) > {limits['maxLength']}", "too long"))
+    for rule_id, allowed, pattern in _quality_rules(field):
+        broken = []
+        if allowed:
+            values = ", ".join(_sql_text(v) if isinstance(v, str) else str(v) for v in allowed)
+            broken.append(f"{column} NOT IN ({values})")
+        if pattern:
+            broken.append(f"NOT {column} RLIKE {_sql_text(pattern)}")
+        rules.append((" OR ".join(broken), f"breaks {rule_id}"))
+    return [f"CASE WHEN {test} THEN {_sql_text(f'{name}: {why}')} END" for test, why in rules]
+
+
+def _quality_rules(field: dict[str, Any]) -> list[tuple[str, list | None, str | None]]:
+    """Each quality rule as its ID, allowed values and pattern."""
+    rules = []
+    for rule in field.get("quality", []):
+        if rule.get("metric") != "invalidValues" or rule.get("mustBe") != 0:
+            raise ValueError(f"{field['name']}: rule {rule.get('id')} is not supported")
+        arguments = rule["arguments"]
+        rules.append((rule["id"], arguments.get("validValues"), arguments.get("pattern")))
+    return rules
+
+
 def _field_violations(field: dict[str, Any], value: Any) -> list[str]:
     name = field["name"]
     if value is None:
@@ -153,14 +229,9 @@ def _field_violations(field: dict[str, Any], value: Any) -> list[str]:
     if "maxLength" in limits and len(value) > limits["maxLength"]:
         reasons.append(f"{name}: too long")
 
-    for rule in field.get("quality", []):
-        if rule.get("metric") != "invalidValues" or rule.get("mustBe") != 0:
-            raise ValueError(f"{name}: rule {rule.get('id')} is not supported")
-        arguments = rule["arguments"]
-        allowed = arguments.get("validValues")
-        pattern = arguments.get("pattern")
+    for rule_id, allowed, pattern in _quality_rules(field):
         if (allowed and value not in allowed) or (pattern and not re.search(pattern, value)):
-            reasons.append(f"{name}: breaks {rule['id']}")
+            reasons.append(f"{name}: breaks {rule_id}")
     return reasons
 
 

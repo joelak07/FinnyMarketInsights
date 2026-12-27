@@ -27,3 +27,14 @@ jobs:
       - run: docker compose up -d --wait kafka schema-registry
       - run: uv run pytest -m kafka
       - run: docker compose up --build --exit-code-from setup setup
+
+  spark:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        tests: ["repeated_batch", "not repeated_batch"]
+    steps:
+      - uses: actions/checkout@v7
+      - run: mkdir -p data
+      - run: docker compose build spark
+      - run: docker compose run --rm spark-test -m spark -k "${{ matrix.tests }}"

@@ -32,6 +32,16 @@ def _parser() -> argparse.ArgumentParser:
     )
     stream.add_argument("--days", type=int, help="stop after this many simulated days")
 
+    spark = commands.add_parser("stream", help="read Kafka into the lake with Spark")
+    spark.add_argument("--once", action="store_true", help="stop when everything is read")
+    spark.add_argument(
+        "--crash-after",
+        choices=["raw", "clean", "duplicates", "quarantine"],
+        help="for demos: die in the middle of the first batch, just after writing this table",
+    )
+
+    commands.add_parser("check", help="check that the lake lost and duplicated nothing")
+
     fault = commands.add_parser("inject", help="cause a problem on purpose")
     fault.add_argument(
         "fault", choices=["broken", "late", "unknown-product", "repeated-day", "breaking-schema"]
@@ -60,6 +70,15 @@ def _run(args: argparse.Namespace) -> int:
     if args.command == "live":
         publisher = kafka.Publisher(contracts.load_all())
         live.run(Market(args.seed), args.data, publisher, args.speed, args.days)
+        return 0
+    if args.command in ("stream", "check"):
+        # Imported here because only the Spark image has PySpark.
+        from finny import lake, stream
+
+        spark = lake.session()
+        if args.command == "check":
+            return lake.report(spark, contracts.load_all())
+        stream.run(spark, contracts.load_all(), args.once, args.crash_after)
         return 0
     return _inject(args)
 

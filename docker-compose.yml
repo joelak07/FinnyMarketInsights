@@ -71,6 +71,39 @@ services:
     environment: *finny-env
     volumes: ["./data:/data"]
 
+  spark:
+    build: {context: ., target: spark}
+    image: finny-spark:local
+    command: stream
+    mem_limit: 3g
+    restart: on-failure
+    depends_on:
+      setup: {condition: service_completed_successfully}
+    # Spark's own page, while the stream runs.
+    ports: ["127.0.0.1:4040:4040"]
+    environment: *finny-env
+    # The data folder is not mounted, so the stream can't read the answer key.
+    volumes: ["lake:/lake"]
+
+  # Compares the lake with the raw counts: docker compose run --rm check
+  check:
+    image: finny-spark:local
+    command: check
+    profiles: [tools]
+    mem_limit: 2g
+    environment: {FINNY_SPARK_MEMORY: 1g}
+    volumes: ["lake:/lake:ro"]
+
+  # The Spark tests run here because Spark needs extra files to run on Windows.
+  spark-test:
+    image: finny-spark:local
+    entrypoint: ["python", "-m", "pytest", "-p", "no:cacheprovider"]
+    command: ["-m", "spark"]
+    profiles: [tools]
+    mem_limit: 2g
+    environment: {FINNY_SPARK_MEMORY: 1g}
+    volumes: ["./src:/app/src:ro", "./contracts:/app/contracts:ro", "./tests:/app/tests:ro", "./data:/data:ro", "lake:/lake:ro"]
+
   # For one-off commands: docker compose run --rm finny <command>
   finny:
     image: finny:local
@@ -82,3 +115,4 @@ services:
 
 volumes:
   kafka-data:
+  lake:

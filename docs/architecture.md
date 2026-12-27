@@ -33,8 +33,10 @@ flowchart TB
   subgraph lake["Spark and Delta Lake"]
     raw["Raw<br/>Exactly as received"]
     clean["Clean<br/>Passed the contract, duplicates removed"]
+    duplicates["Duplicates<br/>Repeats of a clean record"]
     quarantine["Quarantine<br/>Broken records and the reason"]
     raw -->|pass| clean
+    raw -->|repeat| duplicates
     raw -->|fail| quarantine
   end
   kafka --> raw
@@ -166,7 +168,7 @@ Four definitions keep every report consistent:
 
 ## Keeping the numbers correct
 
-Every day must satisfy one check: raw records = clean records + duplicates + quarantined records. If it doesn’t, that day’s reports are not published.
+Every day must satisfy one check: raw records = clean records + duplicates + quarantined records. If it doesn’t, that day’s reports are not published. Each part is its own table, so the check compares real rows. Here a day is the day Kafka received the record, because an unreadable record has no sale date.
 
 | Problem | How it is handled |
 | --- | --- |
