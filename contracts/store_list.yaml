@@ -2,10 +2,10 @@ apiVersion: v3.1.0
 kind: DataContract
 id: store-list
 name: Store list
-version: 1.0.0
+version: 2.0.0
 status: active
 description:
-  purpose: The stores covered by the market, with their retailer and region.
+  purpose: The stores covered by the market, with their retailer, country and region.
 schema:
   - name: store_list
     logicalType: object
@@ -41,14 +41,25 @@ schema:
         description: Retailer name.
         logicalTypeOptions:
           minLength: 1
+      - name: country
+        logicalType: string
+        required: true
+        description: Country of the store.
+        quality:
+          - id: country_known
+            metric: invalidValues
+            arguments:
+              validValues: [United States, Canada, Mexico, Brazil, United Kingdom, Sweden, Germany, France, Italy, Spain, United Arab Emirates, South Africa, Japan, India, South Korea, Australia]
+            mustBe: 0
+            severity: error
       - name: region
         logicalType: string
         required: true
-        description: US region of the store.
+        description: Part of the world the country is in.
         quality:
           - id: region_known
             metric: invalidValues
             arguments:
-              validValues: [Northeast, Midwest, South, West]
+              validValues: [North America, Latin America, North Europe, West Europe, South Europe, Middle East and Africa, Asia Pacific]
             mustBe: 0
             severity: error

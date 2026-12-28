@@ -15,6 +15,7 @@ The analyst works for one brand owner and compares its brands with competitors a
 | Which brands are doing better overall? | Share, growth, price level, rating and return rate, side by side | `mart_brand_scorecard` |
 | Did a price change help or hurt? | Units and revenue before and after, against the rest of the category | `mart_price_impact` |
 | What do customers praise or complain about? | Reviews and average rating by theme | `mart_review_themes` |
+| Which countries and regions are doing better, and which brands win there? | Revenue, growth and brand share by place | `mart_country_scorecard`, `mart_region_scorecard`, `mart_country_brands` |
 
 The scorecard shows each measure separately. A single “best brand” score would hide the trade-offs an analyst has to explain.
 
@@ -56,7 +57,7 @@ Grafana watches the whole pipeline: delay, freshness, failed records and row cou
 
 ## Data
 
-A Python generator simulates a personal care market: shampoo, body wash, face cream and sunscreen. Brand names are invented, there is one country and one currency (USD), and a fixed random seed makes every run repeatable.
+A Python generator simulates a personal care market: shampoo, body wash, face cream and sunscreen. Brand names are invented, all money is in USD, and a fixed random seed makes every run repeatable.
 
 | Source | Arrives as | Rough volume |
 | --- | --- | --- |
@@ -66,7 +67,9 @@ A Python generator simulates a personal care market: shampoo, body wash, face cr
 | Product list: brand, category, pack size, owner | One file a day | 200 products |
 | Sales, reviews and prices for January 2025 to September 2026 | Files, loaded once | 6.6 million sales rows |
 
-The market has 12 brands from 4 owners, sold by 5 retailers in 40 stores. A store list file, loaded once and with its own contract, gives each store’s retailer and region. The full generated history has 6.6 million sales rows and takes 330 MB on disk.
+The market has 12 brands from 4 owners, sold by 5 retailers in 160 stores. A store list file, loaded once and with its own contract, gives each store’s retailer, country and region. The full generated history has 6.6 million sales rows and takes 330 MB on disk.
+
+**Countries and regions.** The stores are in 16 countries: the United States and Canada (North America), Mexico and Brazil (Latin America), the United Kingdom and Sweden (North Europe), Germany and France (West Europe), Italy and Spain (South Europe), the United Arab Emirates and South Africa (Middle East and Africa), and Japan, India, South Korea and Australia (Asia Pacific). Each country has its own size, growth and favourite brands, and sunscreen sells in the local summer. To keep the model simple, a retailer charges the same USD price in every country, so there are no exchange rates. All these figures are invented.
 
 **A faster clock.** Live data continues from 1 October 2026, and one simulated hour passes each real minute. A full trading day therefore takes 24 minutes to demo. Every report uses the latest finished simulated day as “today”, never the PC’s clock.
 
@@ -77,6 +80,7 @@ The market has 12 brands from 4 owners, sold by 5 retailers in 40 stores. A stor
 3. A competitor launches a sunscreen in May 2026 and takes share.
 4. A product moves from face cream to sunscreen in July 2026, which would create false growth in a careless report.
 5. A retailer sends the same day of sales twice.
+6. A brand is pushed in Asia Pacific from April 2026, and takes share there and nowhere else.
 
 ## Data contracts
 
@@ -148,7 +152,7 @@ What happens when a contract is broken depends on the problem:
 
 ## Data model
 
-The business layer is a star schema: sales and reviews in the middle, described by product, store, price and date. dbt builds it in Postgres, along with the five answer tables.
+The business layer is a star schema: sales and reviews in the middle, described by product, store, price and date. dbt builds it in Postgres, along with the answer tables.
 
 | Table | One row per |
 | --- | --- |
@@ -156,7 +160,7 @@ The business layer is a star schema: sales and reviews in the middle, described 
 | `fct_reviews` | Review, with rating and themes |
 | `dim_product` | Product and period in which its details were unchanged |
 | `dim_price` | Product, retailer and period in which the price was unchanged |
-| `dim_store` | Store, with its retailer and region |
+| `dim_store` | Store, with its retailer, country and region |
 | `dim_date` | Calendar day |
 
 Four definitions keep every report consistent:
@@ -206,7 +210,7 @@ The internet is needed once, to download the Docker images and models. After tha
 
 ## Assistant
 
-The assistant is a thin layer over the five answer tables and the review search index. It picks a route for each question, by comparing it with example questions:
+The assistant is a thin layer over the answer tables and the review search index. It picks a route for each question, by comparing it with example questions:
 
 - **SQL:** “Which shampoo brands lost share this year?” The model writes a query, and the answer shows both the query and the result.
 - **Review search:** “What do people dislike about this shampoo?” It finds matching reviews and summarises them with the number of each one.
@@ -218,7 +222,7 @@ Ollama runs in a container, so nothing has to be installed on the PC. The questi
 
 **Measured result: 21 of 30 right.** An early version got 18 of 30 in a first exam. Those questions then became practice, and a new exam was written before the tuning and answered once after it. What helped most was giving the small model less to do:
 
-- It sees one table at a time instead of all five.
+- It sees one table at a time instead of all of them.
 - Brand and product names are looked up in lists, not guessed.
 - Code catches queries that are valid but wrong, such as a brand copied from an example.
 
@@ -243,7 +247,7 @@ Each phase ends with something that runs, so the project can be shown before it 
 
 1. **Data and contracts.** The generator, contract files, Kafka and the schema registry. Done when live events flow and an incompatible schema is refused.
 2. **Streaming.** Spark builds the raw, clean and quarantine tables. Done when stopping Spark loses and duplicates nothing.
-3. **Reports.** Airflow and dbt load the history and build the star schema and answer tables. Done when tests find all five planted events.
+3. **Reports.** Airflow and dbt load the history and build the star schema and answer tables. Done when tests find all the planted events.
 4. **Dashboards.** Streamlit for the analyst and Grafana for pipeline health. Done when all five questions can be answered by clicking.
 5. **Assistant.** SQL and review search. Done when the 30-question score is measured.
 6. **Presentation.** A README with the diagram, design reasons, measured results and a short demo recording.

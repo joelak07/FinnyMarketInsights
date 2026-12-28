@@ -6,6 +6,7 @@ select
     review.product_id,
     coalesce(product.product_key, 'unknown') as product_key,
     review.retailer_id,
+    review.country,
     review.rating,
     review.review_text,
     review.verified_purchase,

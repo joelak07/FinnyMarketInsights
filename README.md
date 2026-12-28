@@ -2,7 +2,7 @@
 
 FinnyMarketInsights shows a Consumer Market Insights analyst which products, brands and prices
 are winning in a market, and why. It processes live sales and customer reviews from a simulated
-US personal care market, runs offline on one PC, and uses only free tools.
+personal care market in 16 countries, runs offline on one PC, and uses only free tools.
 
 Phases 1 to 5 are in place: the market generator, data contracts, Kafka, a schema registry, a
 Spark job that sorts every message into Delta Lake tables, an Airflow pipeline that turns them
@@ -120,6 +120,7 @@ Open http://127.0.0.1:8501. Each page answers one of the analyst's questions:
 | --- | --- |
 | Products | Which products sold better this year than last? |
 | Market share | Which brands are losing market share? |
+| Countries and regions | Which places are doing better, and which brands win there? |
 | Brand scorecard | Which brands are doing better overall? |
 | Price changes | Did a price change help or hurt? |
 | Reviews | What do customers praise or complain about? |
@@ -158,8 +159,8 @@ and the next one 7.
 figures and reviews together (5 of 5), and less well on figures alone (10 of 18). The model is small enough for a 2 GB
 GPU, so it makes mistakes. That is why the page always shows the query, and why the other pages don't
 use it. [Every question and result](assistant/SCORE.md) is listed. To repeat the test, run
-`uv run finny score`. A second run also gave 21, but two questions swapped places, because a GPU
-rounds slightly differently each time.
+`uv run finny score`. Later runs also gave 21, but not always on the same questions. The test asks
+nothing about countries. On 10 practice questions about places, it got 9 right.
 
 How it works:
 
@@ -169,7 +170,7 @@ How it works:
 3. For reviews, pgvector finds the closest ones, and the model sums them up. Every statement names
    its reviews, and statements that share no words with them are dropped.
 
-The model can't do any harm. Its database account can only read the five answer tables, for at most
+The model can't do any harm. Its database account can only read the answer tables, for at most
 five seconds, and Postgres accepts nothing but a single `SELECT` from it.
 
 To go back to streaming, run `docker compose --profile batch --profile assistant stop` and then `docker compose up -d`.
@@ -195,7 +196,7 @@ docker compose run --rm spark-test -m spark
 docker compose run --rm spark-test -m lake
 ```
 
-To check the finished reports against the answer key, including the five planted events, and to
+To check the finished reports against the answer key, including the six planted events, and to
 open every dashboard page:
 
 ```

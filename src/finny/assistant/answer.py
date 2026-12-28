@@ -38,9 +38,9 @@ OPINION_WORDS = {
 # questions score 0.44 or more, and small talk 0.38 or less.
 CLOSE_ENOUGH = 0.40
 CAN_DO = (
-    "I can answer questions about the brands, products, prices, market share and reviews in this "
-    'market. For example: "Which brand is growing the fastest?" or "What do people dislike about '
-    'Corvane shampoo?"'
+    "I can answer questions about the brands, countries, products, prices, market share and "
+    'reviews in this market. For example: "Which brand is growing the fastest?" or '
+    '"What do people dislike about Corvane shampoo?"'
 )
 SMALL_TALK = {
     r"(hel+o+w*|hal+o+|hi+|hey+|yo|good (morning|afternoon|evening))( there| again)?": (
@@ -53,16 +53,12 @@ SMALL_TALK = {
     r"help|who are you|what are you|what can (you|i) (do|ask)( you)?": CAN_DO,
 }
 
-CAN_COMPARE = "I can compare brands, companies, categories and products."
+CAN_COMPARE = "I can compare brands, companies, categories, products, countries and regions."
 # Things the answer tables don't hold. Without this list, the model picks another column and gives
 # an answer that looks right, such as the biggest brand owner when asked for the biggest retailer.
 NOT_IN_THE_DATA = {
-    r"countr(y|ies)|worldwide|global(ly)?|international(ly)?|abroad": (
-        f"The data covers only the United States, so there are no countries to compare. "
-        f"{CAN_COMPARE}"
-    ),
-    r"regions?|cit(y|ies)|states?|midwest|northeast": (
-        f"The reports aren't split by place, only for the whole United States. {CAN_COMPARE}"
+    r"cit(y|ies)|states?|provinces?|midwest|northeast": (
+        f"The reports go down to countries, not to states or cities. {CAN_COMPARE}"
     ),
     r"retailers?|stores?|shops?|supermarkets?": (
         f"The reports don't compare retailers or stores. {CAN_COMPARE}"
@@ -79,6 +75,28 @@ NOT_IN_THE_DATA = {
         "I can't predict the future. I can tell you how this year compares with last year."
     ),
 }
+
+# Other names for a place. Capitals matter only for "US", because "us" is also a word.
+PLACE_NAMES = {
+    r"\bU\.?S\.?(A\b\.?|\b)|(?i:\b(the )?united states( of america)?\b)": "United States",
+    r"(?i:\b(the )?(uk|u\.k\.|united kingdom|great britain|britain)\b)": "United Kingdom",
+    r"(?i:\b(the )?(uae|emirates|united arab emirates)\b)": "United Arab Emirates",
+    r"(?i:\b(the )?korea\b)(?<!South Korea)(?<!south korea)": "South Korea",
+    r"(?i:\bnorth(ern)? europe\b)": "North Europe",
+    r"(?i:\bwest(ern)? europe\b)": "West Europe",
+    r"(?i:\bsouth(ern)? europe\b)": "South Europe",
+    r"(?i:\b(the )?(asia[- ]pacific|apac)\b)": "Asia Pacific",
+    r"(?i:\b(the )?(middle east (and|&) africa|mea)\b)": "Middle East and Africa",
+}
+PLACE_TABLES = {"mart_country_scorecard", "mart_region_scorecard", "mart_country_brands"}
+ABOUT_PLACES = re.compile(r"\b(countr(y|ies)|regions?|parts? of the world)\b", re.IGNORECASE)
+NOT_BY_PLACE = re.compile(
+    r"\b(products?|price (change|rise|cut|increase)s?|launch(es|ed)?|months?|monthly)\b", re.I
+)
+NO_SUCH_SPLIT = (
+    "I can't split products, price changes or months by country or region. For a place, I can tell "
+    "you about its brands, categories, revenue, growth, ratings and reviews."
+)
 
 SUMMARY = """Answer the question from the numbered reviews, in one to three short statements.
 Give the reasons, such as what broke or what felt good, not only a verdict.
@@ -120,6 +138,7 @@ class Names:
     brands: list[str]
     categories: list[str]
     products: dict[str, tuple[str, str, str]] = field(default_factory=dict)
+    places: dict[str, str] = field(default_factory=dict)  # Name: country or region
 
 
 @dataclass
@@ -147,6 +166,11 @@ def load() -> tuple[Names, dict[str, str], date]:
             "SELECT product_name, product_id, brand, category FROM marts.mart_product_yoy"
         )
         names.products = {name: (code, brand, category) for name, code, brand, category in rows}
+        names.places = dict.fromkeys(
+            column("SELECT country FROM marts.mart_country_scorecard ORDER BY country"), "country"
+        ) | dict.fromkeys(
+            column("SELECT region FROM marts.mart_region_scorecard ORDER BY region"), "region"
+        )
         today = column("SELECT max(report_date) FROM marts.mart_product_yoy")[0]
         return names, sql.tables(db), today
 
@@ -169,17 +193,29 @@ def examples() -> list[Example]:
 
 
 def mentioned(text: str, names: Names) -> reviews.Filter:
-    """Find the product, brand and category by name."""
+    """Find the product, brand, category and place by name."""
+    places = {names.places[p]: p for p in _places(text, names)}
     text = text.lower()
     for name, (code, brand, category) in names.products.items():
         if name.lower() in text:
-            return reviews.Filter(brand, category, code)
+            return reviews.Filter(brand, category, code, **places)
     brand = next((b for b in names.brands if b.lower() in text), None)
     category = next(
         (c for c in names.categories if re.search(rf"\b{re.escape(c.lower())}(s|es)?\b", text)),
         None,
     )
-    return reviews.Filter(brand, category)
+    return reviews.Filter(brand, category, **places)
+
+
+def _places(text: str, names: Names) -> list[str]:
+    return [p for p in names.places if re.search(rf"\b{re.escape(p)}\b", text, re.IGNORECASE)]
+
+
+def with_full_places(text: str) -> str:
+    """Write "the UK" or "northern Europe" the way the tables do."""
+    for other, name in PLACE_NAMES.items():
+        text = re.sub(other, name, text)
+    return text
 
 
 def masked(text: str, names: Names) -> str:
@@ -190,6 +226,8 @@ def masked(text: str, names: Names) -> str:
         text = re.sub(re.escape(brand), "the brand", text, flags=re.IGNORECASE)
     for category in names.categories:
         text = re.sub(re.escape(category), "category", text, flags=re.IGNORECASE)
+    for place, sort in names.places.items():
+        text = re.sub(rf"\b{re.escape(place)}\b", f"the {sort}", text, flags=re.IGNORECASE)
     return text
 
 
@@ -206,10 +244,18 @@ def _example_vectors(questions: tuple[str, ...]) -> list[list[float]]:
     return ollama.embed(list(questions))
 
 
-def kind(ranked: list[tuple[float, Example]], source: str | None = None) -> tuple[str, str]:
+def kind(
+    ranked: list[tuple[float, Example]],
+    source: str | None = None,
+    tables: set[str] | None = None,
+) -> tuple[str, str]:
     """The kind most of the three closest examples have, counting closer ones more."""
     votes: dict[tuple[str, str], float] = defaultdict(float)
-    chosen = [(score, e) for score, e in ranked if source in (None, e.source)][:3]
+    chosen = [
+        (score, e)
+        for score, e in ranked
+        if source in (None, e.source) and (tables is None or e.kind in tables)
+    ][:3]
     for score, example in chosen:
         votes[example.source, example.kind] += max(score, 0) ** 2
     return max(votes, key=votes.get)
@@ -231,14 +277,16 @@ def _with_names(question: str, names: Names) -> str:
     else:
         found = [f"brand = '{about.brand}'"] if about.brand else []
         found += [f"category = '{about.category}'"] if about.category else []
-    return f"{question}\nNamed in the question: {', '.join(found) or 'no brand or category'}"
+        found += [f"{names.places[p]} = '{p}'" for p in _places(question, names)]
+    return f"{question}\nNamed in the question: {', '.join(found) or 'no brand, category or place'}"
 
 
 def _figures(question, ranked, table, names, known, today) -> sql.Answer:
     # The closest example comes last, next to the question.
     close = [e for _, e in ranked if e.kind == table][:EXAMPLES_SHOWN][::-1]
     shown = [(_with_names(e.question, names), e.query) for e in close]
-    not_named = [brand for brand in names.brands if brand.lower() not in question.lower()]
+    known_names = [*names.brands, *names.places]
+    not_named = [name for name in known_names if name.lower() not in question.lower()]
     return sql.ask(_with_names(question, names), known[table], today, shown, not_named)
 
 
@@ -325,6 +373,11 @@ def understand(question: str, names: Names) -> list[Part]:
         source, sort = kind(ranked)
         if source == "figures" and SAYING.search(text):
             source, sort = kind(ranked, "reviews")
+        if source == "figures":
+            # Only these tables know places, and the others would answer for the whole world.
+            local = bool(ABOUT_PLACES.search(text) or _places(text, names))
+            every = {e.kind for _, e in ranked if e.source == "figures"}
+            _, sort = kind(ranked, "figures", PLACE_TABLES if local else every - PLACE_TABLES)
         return Part(text, source, opinion(text, sort) if source == "reviews" else sort, ranked)
 
     found = [part(text) for text in parts(question)]
@@ -342,7 +395,11 @@ def follow_up(question: str, earlier: str | None, names: Names) -> str:
     if not (earlier and short and len(question.split()) <= 7):
         return question
     text, changed = earlier, False
-    for now, before in ((new.brand, old.brand), (new.category, old.category)):
+    for now, before in (
+        (new.brand, old.brand),
+        (new.category, old.category),
+        (new.country or new.region, old.country or old.region),
+    ):
         if now and before:
             text = re.sub(re.escape(before), now, text, flags=re.IGNORECASE)
             changed = True
@@ -356,6 +413,7 @@ def small_talk(text: str) -> str:
 
 def missing(text: str) -> str:
     """Why the data can't answer this, or an empty text."""
+    text = with_full_places(text).replace("United States", "the country")
     found = (
         why for words, why in NOT_IN_THE_DATA.items() if re.search(rf"\b({words})\b", text, re.I)
     )
@@ -363,6 +421,7 @@ def missing(text: str) -> str:
 
 
 def answer(question: str) -> Reply:
+    question = with_full_places(question)
     if message := small_talk(question) or missing(question):
         return Reply(question, message=message)
     names, known, today = load()
@@ -370,13 +429,21 @@ def answer(question: str) -> Reply:
     if max(part.ranked[0][0] for part in reply.parts) < CLOSE_ENOUGH:
         return Reply(question, message=f"Sorry, I can't answer that. {CAN_DO}")
     whole = mentioned(question, names)
+    local = ABOUT_PLACES.search(question) or whole.country or whole.region
+    if local and NOT_BY_PLACE.search(question) and any(p.source == "figures" for p in reply.parts):
+        return Reply(question, message=NO_SUCH_SPLIT)
     for part in reply.parts:
         if part.source == "figures":
             reply.figures = _figures(part.text, part.ranked, part.kind, names, known, today)
             continue
         about = whole if whole.brand else _from_figures(reply.figures, names)
         reply.filter = reviews.Filter(
-            about.brand, whole.category or about.category, about.product_id, STARS[part.kind]
+            about.brand,
+            whole.category or about.category,
+            about.product_id,
+            STARS[part.kind],
+            whole.country,
+            whole.region,
         )
         reply.found = reviews.search(masked(part.text, names), reply.filter)
         if reply.found.reviews:

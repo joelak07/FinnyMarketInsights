@@ -65,19 +65,24 @@ def day_totals(market: Market, day: date, sales: pa.Table) -> dict:
     brands = pa.array(market.brand).take(
         pc.index_in(sales["product_id"].combine_chunks(), pa.array(market.product_ids))
     )
-    by_brand = (
-        pa.table({"brand": brands, "revenue": signed})
-        .group_by("brand")
-        .aggregate([("revenue", "sum")])
+    countries = pa.array(market.store_country).take(
+        pc.index_in(sales["store_id"].combine_chunks(), pa.array(market.store_ids))
     )
     return {
         "date": day,
         "sales_lines": sales.num_rows,
         "revenue": pc.sum(signed).as_py() or Decimal(0),
-        "revenue_by_brand": dict(
-            sorted(zip(*(by_brand[c].to_pylist() for c in ("brand", "revenue_sum")), strict=True))
-        ),
+        "revenue_by_brand": _sums(brands, signed),
+        "revenue_by_country": _sums(countries, signed),
     }
+
+
+def _sums(names: pa.Array, revenue: pa.Array) -> dict[str, Decimal]:
+    table = pa.table({"name": names, "revenue": revenue})
+    totals = table.group_by("name").aggregate([("revenue", "sum")])
+    return dict(
+        sorted(zip(totals["name"].to_pylist(), totals["revenue_sum"].to_pylist(), strict=True))
+    )
 
 
 def _signed_revenue(sales: pa.Table) -> pa.Array:

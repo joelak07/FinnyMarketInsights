@@ -4,6 +4,7 @@ uv run pytest -m reports
 """
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -13,6 +14,7 @@ pytest.importorskip("streamlit")
 
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
+DATA = os.environ.get("FINNY_DATA", "data")
 FOLDER = Path(__file__).parent.parent / "dashboard"
 sys.path.insert(0, str(FOLDER))
 
@@ -41,7 +43,15 @@ def test_the_app_starts_and_shows_how_current_it_is():
 
 @pytest.mark.reports
 @pytest.mark.parametrize(
-    "title", ["Products", "Market share", "Brand scorecard", "Price changes", "Reviews"]
+    "title",
+    [
+        "Products",
+        "Market share",
+        "Countries and regions",
+        "Brand scorecard",
+        "Price changes",
+        "Reviews",
+    ],
 )
 def test_every_choice_on_a_page_works(title):
     page = open_page(title)
@@ -56,7 +66,7 @@ def test_every_choice_on_a_page_works(title):
 
 @pytest.mark.reports
 def test_the_price_page_finds_the_planted_price_rise():
-    planted = json.loads(Path("data/answer_key/history.json").read_text("utf-8"))["planted_events"]
+    planted = json.loads(Path(DATA, "answer_key/history.json").read_text("utf-8"))["planted_events"]
     page = open_page("Price changes")
     page.selectbox(key="price_brand").select(planted["price_rise"]["brand"]).run()
     assert "1 March 2026: +12.0%" in page.selectbox[1].value
@@ -65,7 +75,7 @@ def test_the_price_page_finds_the_planted_price_rise():
 
 @pytest.mark.reports
 def test_the_reviews_page_shows_the_scent_complaints_first():
-    planted = json.loads(Path("data/answer_key/history.json").read_text("utf-8"))["planted_events"]
+    planted = json.loads(Path(DATA, "answer_key/history.json").read_text("utf-8"))["planted_events"]
     page = open_page("Reviews")
     page.selectbox(key="review_brand").select(planted["recipe_change"]["brand"]).run()
     names = {row["product_id"]: row["product_name"] for _, row in dashboard_products().iterrows()}

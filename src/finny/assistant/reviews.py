@@ -38,6 +38,8 @@ class Filter:
     category: str | None = None
     product_id: str | None = None
     stars: str = "any"
+    country: str | None = None
+    region: str | None = None
 
 
 @dataclass
@@ -76,7 +78,7 @@ def index(batch: int = 128) -> int:
 _MATCHING = """
     WITH matching AS (
         SELECT review_id, event_time, event_date, rating, review_text, themes,
-               product_name, brand, category, product_id
+               product_name, brand, category, product_id, country
         FROM core.fct_reviews JOIN core.dim_product USING (product_id)
         CROSS JOIN core.report_day
         WHERE is_current AND event_date BETWEEN date_trunc('year', report_date) AND report_date
@@ -84,6 +86,9 @@ _MATCHING = """
           AND (%(brand)s::text IS NULL OR brand = %(brand)s)
           AND (%(category)s::text IS NULL OR category = %(category)s)
           AND (%(product_id)s::text IS NULL OR product_id = %(product_id)s)
+          AND (%(country)s::text IS NULL OR country = %(country)s)
+          AND (%(region)s::text IS NULL OR country IN (
+              SELECT dim_store.country FROM core.dim_store WHERE dim_store.region = %(region)s))
     )
 """
 
@@ -97,6 +102,8 @@ def search(topic: str, wanted: Filter, limit: int = 6) -> Found:
         "brand": wanted.brand,
         "category": wanted.category,
         "product_id": wanted.product_id,
+        "country": wanted.country,
+        "region": wanted.region,
         "topic": str(ollama.embed([topic])[0]),
         "limit": limit,
     }

@@ -19,6 +19,7 @@ import streamlit as st
 from finny.assistant import answer
 
 EVERY_CATEGORY = "All categories"
+EVERY_REGION = "All regions"
 EVERY_PRODUCT = "All products"
 MEASURES = {"Revenue": ("revenue", "$,.3s"), "Units": ("units", ",.3s")}
 
@@ -171,6 +172,73 @@ def share_page() -> None:
     )
     with st.expander("As a table"):
         table(year.sort_values(points), ["brand", share, before, points])
+
+
+def places_page() -> None:
+    st.header("Which countries and regions are doing better?")
+    left, middle = st.columns(2)
+    kind = left.selectbox("Compare", ["Regions", "Countries"])
+    column = {"Regions": "region", "Countries": "country"}[kind]
+    rows = reports.places(column)
+    if kind == "Countries":
+        region = middle.selectbox("Region", [EVERY_REGION, *sorted(rows["region"].unique())])
+        if region != EVERY_REGION:
+            rows = rows[rows["region"] == region]
+    tooltip = [
+        alt.Tooltip(f"{column}:N", title=column.capitalize()),
+        alt.Tooltip("revenue:Q", title="Revenue", format="$,.3s"),
+        alt.Tooltip("revenue_last_year:Q", title="Last year", format="$,.3s"),
+        alt.Tooltip("revenue_growth:Q", title="Growth", format="+.1%"),
+        alt.Tooltip("top_brand:N", title="Biggest brand"),
+    ]
+    parts = (
+        ("Growth in revenue on last year", "revenue_growth", "+.1%"),
+        ("Revenue this year", "revenue", "$,.3s"),
+    )
+    for box, (title, value, number) in zip(st.columns(2), parts, strict=True):
+        with box:
+            st.subheader(title)
+            chart = charts.bars(
+                rows.assign(group=title),
+                column,
+                value,
+                title,
+                number,
+                domain=(title, ""),
+                legend=False,
+                tooltip=tooltip,
+            )
+            charts.show(chart)
+
+    st.subheader("Brands in one place")
+    left, right = st.columns(2)
+    place = left.selectbox(column.capitalize(), rows[column].tolist(), key=f"place_{column}")
+    category = right.selectbox(
+        "Category", [EVERY_CATEGORY, *reports.categories()], key="place_category"
+    )
+    chosen = None if category == EVERY_CATEGORY else category
+    brands = mark_owner(reports.place_brands(column, place, chosen))
+    charts.show(
+        charts.bars(
+            brands,
+            "brand",
+            "revenue_share",
+            f"Market share in {place} this year",
+            ".1%",
+            tooltip=[
+                alt.Tooltip("brand:N", title="Brand"),
+                alt.Tooltip("revenue_share:Q", title="This year", format=".1%"),
+                alt.Tooltip("revenue_share_last_year:Q", title="Last year", format=".1%"),
+                alt.Tooltip("share_change_points:Q", title="Change in points", format="+.2f"),
+            ],
+        )
+    )
+    with st.expander("As a table"):
+        names = ["country", "region"] if kind == "Countries" else ["region"]
+        figures = ["revenue", "revenue_growth", "revenue_share", "units", "units_growth"]
+        table(rows, [*names, *figures, "top_brand", "rating", "return_rate"])
+        shares = ["revenue_share", "revenue_share_last_year", "share_change_points"]
+        table(brands, ["brand", "revenue", *shares])
 
 
 def scorecard_page() -> None:
@@ -355,7 +423,7 @@ def reviews_page() -> None:
 
 
 SUGGESTIONS = [
-    "Which sunscreen brands gained share this year?",
+    "Which countries are growing the fastest?",
     "What do people dislike about Corvane shampoo?",
     "How much market share did Avelisse lose, and what do its customers complain about?",
     "What is Oakhollow's rating, and what do its fans say?",
@@ -393,7 +461,7 @@ def ask_page() -> None:
     chat = st.session_state.setdefault("chat", [])
     if chat:
         st.sidebar.button("New chat", icon=":material/edit_square:", on_click=chat.clear)
-    typed = st.chat_input("Ask about brands, products, prices or reviews", max_chars=300)
+    typed = st.chat_input("Ask about brands, countries, products, prices or reviews", max_chars=300)
     question = (typed or st.session_state.pop("suggested", "") or "").strip()
     if not chat and not question:
         welcome()
@@ -491,6 +559,8 @@ def show_reviews(reply) -> None:
     found, wanted = reply.found, reply.filter
     stars = {"low": " with 1 or 2 stars", "high": " with 4 or 5 stars", "any": ""}[wanted.stars]
     about = " ".join(filter(None, [wanted.brand, wanted.category])) or "all products"
+    if place := wanted.country or wanted.region:
+        about += f" in {place}"
     if not found.reviews:
         st.write(f"There are no reviews of {about}{stars} this year.")
         return
@@ -511,7 +581,7 @@ def show_reviews(reply) -> None:
             more = review["same"] - 1
             others = f", and {more:,} more in the same words" if more else ""
             st.caption(
-                f"{review['product_name']}, {day(review['event_date'])}, "
+                f"{review['product_name']}, {day(review['event_date'])}, {review['country']}, "
                 f"review {review['review_id'][:8]}{others}"
             )
 
@@ -551,6 +621,10 @@ _COLUMNS = {
     "owner": ("Company", None),
     "yours": ("Yours", None),
     "category": ("Category", None),
+    "country": ("Country", None),
+    "region": ("Region", None),
+    "countries": ("Countries", "localized"),
+    "top_brand": ("Biggest brand", None),
     "retailer_id": ("Retailer", None),
     "theme": ("Theme", None),
     "launch_date": ("Launched", None),
@@ -602,6 +676,7 @@ def table(frame: pd.DataFrame, columns: list[str]) -> None:
 PAGES = {
     "Products": (products_page, "products"),
     "Market share": (share_page, "share"),
+    "Countries and regions": (places_page, "places"),
     "Brand scorecard": (scorecard_page, "scorecard"),
     "Price changes": (price_page, "prices"),
     "Reviews": (reviews_page, "reviews"),

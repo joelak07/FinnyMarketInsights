@@ -12,7 +12,7 @@ models:
       - name: date_day
         data_tests: [not_null, unique]
   - name: dim_store
-    description: One row per store, with its retailer and region.
+    description: One row per store, with its retailer, country and region.
     columns:
       - name: store_id
         data_tests: [not_null, unique]
@@ -51,6 +51,8 @@ models:
           - relationships: {arguments: {to: ref('dim_product'), field: product_key}}
   - name: agg_sales_daily
     description: Sales per day, product and retailer.
+  - name: agg_country_monthly
+    description: Sales per month, country and product.
   - name: sales_by_day
     description: Daily sales with today's product details, up to the report date.
   - name: mart_product_yoy
@@ -194,3 +196,84 @@ models:
         description: "number with 4 or 5 stars"
       - name: negative_reviews
         description: "number with 1 or 2 stars"
+  - name: mart_country_scorecard
+    description: One row per country for this year over all brands. Use it to compare countries.
+    columns:
+      - name: country
+        description: "country"
+        data_tests: [not_null, unique]
+      - name: region
+        description: "part of the world, such as 'North Europe' or 'Asia Pacific'"
+      - name: revenue
+        description: "USD this year"
+      - name: revenue_last_year
+        description: "USD in the same months of last year"
+      - name: revenue_growth
+        description: "0.10 means 10% more than last year"
+      - name: revenue_share
+        description: "part of the whole world's revenue, 0.13 means 13%"
+      - name: units
+        description: "units sold this year, less returns"
+      - name: units_growth
+        description: "0.10 means 10% more units than last year"
+      - name: top_brand
+        description: "brand with the most revenue there"
+      - name: rating
+        description: "average stars this year, 1 to 5"
+      - name: reviews
+        description: "number of reviews this year"
+      - name: return_rate
+        description: "part of the units sold that was returned, 0.02 means 2%"
+  - name: mart_region_scorecard
+    description: One row per region of the world for this year over all brands. Use it to compare regions.
+    columns:
+      - name: region
+        description: "part of the world, such as 'North Europe' or 'Asia Pacific'"
+        data_tests: [not_null, unique]
+      - name: countries
+        description: "number of countries in the region"
+      - name: revenue
+        description: "USD this year"
+      - name: revenue_last_year
+        description: "USD in the same months of last year"
+      - name: revenue_growth
+        description: "0.10 means 10% more than last year"
+      - name: revenue_share
+        description: "part of the whole world's revenue, 0.13 means 13%"
+      - name: units
+        description: "units sold this year, less returns"
+      - name: units_growth
+        description: "0.10 means 10% more units than last year"
+      - name: top_brand
+        description: "brand with the most revenue there"
+      - name: rating
+        description: "average stars this year, 1 to 5"
+      - name: reviews
+        description: "number of reviews this year"
+      - name: return_rate
+        description: "part of the units sold that was returned, 0.02 means 2%"
+  - name: mart_country_brands
+    description: One row per country, category and brand for this year. Use it for brands or categories in a country or region.
+    columns:
+      - name: region
+        description: "part of the world, such as 'North Europe' or 'Asia Pacific'"
+      - name: country
+        description: "country"
+      - name: category
+        description: "product category"
+      - name: brand
+        description: "brand"
+      - name: revenue
+        description: "USD this year. Use sum() over the categories or countries"
+      - name: revenue_last_year
+        description: "USD in the same months of last year"
+      - name: units
+        description: "units sold this year, less returns"
+      - name: units_last_year
+        description: "units sold last year, less returns"
+      - name: revenue_growth
+        description: "0.10 means 10% more than last year"
+      - name: revenue_share
+        description: "market share of this category in this country, 0.13 means 13%"
+      - name: share_change_points
+        description: "change in that market share, negative means share was lost"

@@ -116,3 +116,25 @@
 - question: How fast is Dewmarrow's revenue growing, and what do customers praise?
   sql: SELECT revenue_growth FROM marts.mart_brand_scorecard WHERE brand = 'Dewmarrow'
   reviews: {brand: Dewmarrow, stars: high}
+# Countries and regions, added with them.
+- question: Which country grew the most this year?
+  sql: SELECT country FROM marts.mart_country_scorecard ORDER BY revenue_growth DESC LIMIT 1
+- question: Which countries sold less than last year?
+  sql: SELECT country FROM marts.mart_country_scorecard WHERE revenue < revenue_last_year
+  rows: all
+- question: What is the revenue of the UK?
+  sql: SELECT revenue FROM marts.mart_country_scorecard WHERE country = 'United Kingdom'
+- question: Which region is growing the fastest?
+  sql: SELECT region FROM marts.mart_region_scorecard ORDER BY revenue_growth DESC LIMIT 1
+- question: How much revenue does Asia Pacific make?
+  sql: SELECT revenue FROM marts.mart_region_scorecard WHERE region = 'Asia Pacific'
+- question: Which brand leads in northern Europe?
+  sql: SELECT brand FROM marts.mart_country_brands WHERE region = 'North Europe' GROUP BY brand ORDER BY sum(revenue) DESC LIMIT 1
+- question: What is the top brand in India?
+  sql: SELECT brand FROM marts.mart_country_brands WHERE country = 'India' GROUP BY brand ORDER BY sum(revenue) DESC LIMIT 1
+- question: In which country does Oakhollow sell the most?
+  sql: SELECT country FROM marts.mart_country_brands WHERE brand = 'Oakhollow' GROUP BY country ORDER BY sum(revenue) DESC LIMIT 1
+- question: How much sunscreen was sold in Australia in dollars?
+  sql: SELECT sum(revenue) FROM marts.mart_country_brands WHERE country = 'Australia' AND category = 'Sunscreen'
+- question: What share of face cream does Avelisse have in the US?
+  sql: SELECT revenue_share FROM marts.mart_country_brands WHERE country = 'United States' AND category = 'Face cream' AND brand = 'Avelisse'

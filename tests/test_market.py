@@ -1,12 +1,21 @@
 """The planted events must be strong enough for the reports to find later."""
 
 from collections import Counter, defaultdict
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
 from finny.history import day_totals
-from finny.market import CATEGORY_MOVE, LAUNCH, PRICE_RISE, RECIPE_CHANGE, Market, days
+from finny.market import (
+    CATEGORY_MOVE,
+    COUNTRIES,
+    LAUNCH,
+    PRICE_RISE,
+    RECIPE_CHANGE,
+    REGION_PUSH,
+    Market,
+    days,
+)
 
 
 def brand_share(market, brand, start, end):
@@ -65,6 +74,48 @@ def test_new_sunscreen_takes_share_from_zero(market):
 
     assert share(date(2026, 4, 30)) == 0
     assert share(date(2026, 6, 15)) > 0.05
+
+
+def lines_by(market, start, end, place):
+    """Sales lines per brand or category, for the countries that `place` accepts."""
+    country = {s["store_id"]: s["country"] for s in market.store_list().to_pylist()}
+    lines = Counter()
+    for day in days(start, end):
+        products = {p["product_id"]: p for p in market.product_list(day).to_pylist()}
+        for sale in market.day(day).sales.select(["store_id", "product_id"]).to_pylist():
+            if place(country[sale["store_id"]]):
+                product = products[sale["product_id"]]
+                lines.update([product["brand"], product["category"], "all"])
+    return lines
+
+
+def test_the_push_takes_share_only_in_its_region(market):
+    def share(start, inside):
+        end = start + timedelta(days=14)
+        lines = lines_by(
+            market, start, end, lambda c: (COUNTRIES[c][0] == REGION_PUSH["region"]) == inside
+        )
+        return lines[REGION_PUSH["brand"]] / lines["all"]
+
+    before, after = REGION_PUSH["date"] - timedelta(days=14), REGION_PUSH["date"]
+    assert share(after, True) > 1.4 * share(before, True)
+    assert share(after, False) < 1.15 * share(before, False)
+
+
+def test_sunscreen_sells_in_the_local_summer(market):
+    def share(month, country):
+        start = date(2026, month, 1)
+        lines = lines_by(market, start, start + timedelta(days=7), lambda c: c == country)
+        return lines["Sunscreen"] / lines["all"]
+
+    assert share(7, "Germany") > 2 * share(1, "Germany")
+    assert share(1, "Australia") > 2 * share(7, "Australia")
+
+
+def test_every_country_sells_every_day(market):
+    totals = day_totals(market, date(2025, 1, 1), market.day(date(2025, 1, 1)).sales)
+    assert set(totals["revenue_by_country"]) == set(COUNTRIES)
+    assert sum(totals["revenue_by_country"].values()) == totals["revenue"]
 
 
 def test_moved_product_changes_category_only_from_its_date(market):

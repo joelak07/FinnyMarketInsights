@@ -58,6 +58,8 @@ sources:
       description: Product reviewed. Matches product_list, which may arrive later.
     - name: retailer_id
       description: Retailer where the review was posted.
+    - name: country
+      description: Country the review was written in.
     - name: reviewer_id
       description: Random ID. Never a name, email address or account number.
     - name: rating
@@ -93,7 +95,7 @@ sources:
     - name: currency
       description: Always USD.
   - name: store_list
-    description: The stores covered by the market, with their retailer and region.
+    description: The stores covered by the market, with their retailer, country and region.
     columns:
     - name: store_id
       description: Stable store code.
@@ -104,7 +106,9 @@ sources:
       description: Retailer that runs the store.
     - name: retailer_name
       description: Retailer name.
+    - name: country
+      description: Country of the store.
     - name: region
-      description: US region of the store.
+      description: Part of the world the country is in.
   - name: day_load
     description: One row per source and day that was copied. load_id rises each time a day is copied.

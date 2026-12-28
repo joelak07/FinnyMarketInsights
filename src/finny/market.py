@@ -49,8 +49,37 @@ RETAILERS = {
     "R04": ("Harbor & Main", 0.7, 1.10),
     "R05": ("Pennywell", 0.9, 0.90),
 }
-REGIONS = ["Northeast", "Midwest", "South", "West"]
-STORES_PER_RETAILER = 8
+# Country: (region, share of all sales in January 2025, growth a year). The figures are invented.
+COUNTRIES = {
+    "United States": ("North America", 0.24, 0.02),
+    "Canada": ("North America", 0.04, 0.03),
+    "Mexico": ("Latin America", 0.05, 0.06),
+    "Brazil": ("Latin America", 0.07, 0.08),
+    "United Kingdom": ("North Europe", 0.08, 0.01),
+    "Sweden": ("North Europe", 0.03, 0.03),
+    "Germany": ("West Europe", 0.09, 0.00),
+    "France": ("West Europe", 0.08, 0.01),
+    "Italy": ("South Europe", 0.05, -0.02),
+    "Spain": ("South Europe", 0.04, 0.04),
+    "United Arab Emirates": ("Middle East and Africa", 0.02, 0.09),
+    "South Africa": ("Middle East and Africa", 0.03, 0.05),
+    "Japan": ("Asia Pacific", 0.07, -0.03),
+    "India": ("Asia Pacific", 0.05, 0.16),
+    "South Korea": ("Asia Pacific", 0.03, 0.06),
+    "Australia": ("Asia Pacific", 0.03, 0.04),
+}
+SOUTHERN = {"Brazil", "South Africa", "Australia"}  # Summer is in December and January.
+# What sells better or worse in a region than in the world as a whole.
+REGION_TASTE = {
+    "North America": {"Avelisse": 1.3, "Corvane": 1.2},
+    "Latin America": {"Tindrel": 1.7, "Body wash": 1.3, "Halcyra": 0.6},
+    "North Europe": {"Oakhollow": 1.8, "Face cream": 1.2, "Sunscreen": 0.7},
+    "West Europe": {"Kestrelle": 1.5, "Halcyra": 1.3},
+    "South Europe": {"Fennimore Bay": 1.7, "Sunscreen": 1.3},
+    "Middle East and Africa": {"Brackwater": 1.9, "Shampoo": 1.2},
+    "Asia Pacific": {"Dewmarrow": 1.5, "Sunscreen": 1.5, "Face cream": 1.3, "Corvane": 0.7},
+}
+STORES_PER_RETAILER = 2  # In each country.
 PRODUCT_COUNT = 200
 
 PRICE_ELASTICITY = 2.5
@@ -67,6 +96,12 @@ CATEGORY_MOVE = {
     "from": "Face cream",
     "to": "Sunscreen",
     "date": date(2026, 7, 1),
+}
+REGION_PUSH = {
+    "brand": "Juniper Vale",
+    "region": "Asia Pacific",
+    "date": date(2026, 4, 1),
+    "factor": 2.0,
 }
 DOUBLE_DELIVERY = {"retailer_id": "R03", "date": date(2026, 8, 12)}
 
@@ -118,7 +153,7 @@ OPENERS = {
     5: ["Love it!", "My new favourite.", "Excellent."],
 }
 
-_CATALOGUE, _DAY, _PROMOTION, _REVIEW = range(4)
+_CATALOGUE, _DAY, _PROMOTION, _REVIEW, _TASTE = range(5)
 _DAY_MS = 86_400_000
 
 
@@ -199,14 +234,33 @@ class Market:
         self.names[self.moved_product] = "Halcyra Daily Face Cream with SPF 30 50ml"
         self.quality[self.changed_product] = 4.4
 
-        self.store_ids = np.array(
-            [f"S{i + 1:03d}" for i in range(len(RETAILERS) * STORES_PER_RETAILER)]
-        )
-        self.store_retailer = np.repeat(np.arange(len(RETAILERS)), STORES_PER_RETAILER)
-        self.store_region = np.array([REGIONS[i % 4] for i in range(len(self.store_ids))])
-        size = np.array([r[1] for r in RETAILERS.values()])[self.store_retailer]
-        size = size * rng.uniform(0.6, 1.4, len(size))
-        self.store_share = size / size.sum()
+        self._build_places()
+
+    def _build_places(self) -> None:
+        """An outlet is one retailer in one country. Each outlet has a few stores."""
+        rng = self._rng(_TASTE)
+        self.outlet_country = np.repeat(np.array(list(COUNTRIES)), len(RETAILERS))
+        self.outlet_retailer = np.tile(np.arange(len(RETAILERS)), len(COUNTRIES))
+        size = np.array([r[1] for r in RETAILERS.values()])[self.outlet_retailer]
+        size = (size * rng.uniform(0.7, 1.3, len(size))).reshape(len(COUNTRIES), -1)
+        self.outlet_share = (size / size.sum(axis=1, keepdims=True)).ravel()
+
+        stores = np.arange(len(self.outlet_country) * STORES_PER_RETAILER)
+        self.store_ids = np.array([f"S{i + 1:03d}" for i in stores])
+        outlet = stores // STORES_PER_RETAILER
+        self.store_country = self.outlet_country[outlet]
+        self.store_retailer = self.outlet_retailer[outlet]
+
+        # How much each country likes each product and category, compared with the world.
+        self.taste = np.ones((PRODUCT_COUNT, len(COUNTRIES)))
+        self.category_share = {}
+        for c, (region, *_) in enumerate(COUNTRIES.values()):
+            liked = REGION_TASTE[region]
+            brands = {b: liked.get(b, 1.0) * rng.lognormal(0, 0.15) for b in BRANDS}
+            self.taste[:, c] = [brands[b] for b in self.brand]
+            shares = {n: p[0] * liked.get(n, 1.0) for n, p in CATEGORY_PROFILE.items()}
+            for name, share in shares.items():
+                self.category_share[name, c] = share / sum(shares.values())
 
     def _best_seller(self, brand: str, category: str) -> int:
         candidates = np.flatnonzero((self.brand == brand) & (self.category == category))
@@ -236,7 +290,8 @@ class Market:
             "store_id": self.store_ids,
             "retailer_id": [self.retailer_ids[r] for r in self.store_retailer],
             "retailer_name": [RETAILERS[self.retailer_ids[r]][0] for r in self.store_retailer],
-            "region": self.store_region,
+            "country": self.store_country,
+            "region": [COUNTRIES[c][0] for c in self.store_country],
         }
         return pa.table(columns, schema=contracts.load("store_list").arrow_schema)
 
@@ -269,15 +324,15 @@ class Market:
 
     # Demand ------------------------------------------------------------------
 
-    def _seasonality(self, day: date) -> dict[str, float]:
-        day_of_year = day.timetuple().tm_yday
-        return {
-            category: 1 + swing * np.cos(2 * np.pi * (day_of_year - peak) / 365)
-            for category, (_, _, swing, peak) in CATEGORY_PROFILE.items()
-        }
+    @staticmethod
+    def _season(day: date, category: str, country: str) -> float:
+        _, _, swing, peak = CATEGORY_PROFILE[category]
+        if country in SOUTHERN:
+            peak += 182
+        return 1 + swing * np.cos(2 * np.pi * (day.timetuple().tm_yday - peak) / 365)
 
     def demand(self, day: date) -> np.ndarray:
-        """Expected sales lines per product and retailer on one day."""
+        """Expected sales lines per product and outlet on one day."""
         years = (day - HISTORY_START).days / 365
         attraction = self.popularity * np.exp(self.trend * years)
         attraction = attraction * np.array([launched <= day for launched in self.launch_date])
@@ -288,17 +343,29 @@ class Market:
         usual = self.base_price * (1.02 if day >= date(2026, 1, 15) else 1.0)
         relative = self.list_price(day) / usual
         effect = np.where(self.on_promotion(day), 1 - PROMOTION_DISCOUNT, 1.0) * relative[:, None]
-        weight = attraction[:, None] * effect**-PRICE_ELASTICITY
+        taste = self.taste
+        if day >= REGION_PUSH["date"]:
+            region = np.array([r for r, *_ in COUNTRIES.values()])
+            pushed = np.outer(self.brand == REGION_PUSH["brand"], region == REGION_PUSH["region"])
+            taste = np.where(pushed, taste * REGION_PUSH["factor"], taste)
+        # Products by countries by retailers.
+        weight = (attraction[:, None] * effect**-PRICE_ELASTICITY)[:, None, :] * taste[:, :, None]
 
         weekday = [0.92, 0.90, 0.93, 0.97, 1.08, 1.18, 1.02][day.weekday()]
-        season = self._seasonality(day)
         result = np.zeros_like(weight)
-        for category, (share, *_) in CATEGORY_PROFILE.items():
+        for category in CATEGORIES:
             rows = self.category == category
-            total = self.lines_per_day * share * season[category] * weekday * 1.03**years
-            # Each retailer splits its own shoppers between the products it sells.
-            result[rows] = total * weight[rows] / weight[rows].sum(axis=0)
-        return result
+            totals = [
+                size
+                * (1 + growth) ** years
+                * self.category_share[category, c]
+                * self._season(day, category, country)
+                for c, (country, (_, size, growth)) in enumerate(COUNTRIES.items())
+            ]
+            # Each outlet splits its own shoppers between the products it sells.
+            split = weight[rows] / weight[rows].sum(axis=0)
+            result[rows] = split * np.array(totals)[:, None] * self.lines_per_day * weekday
+        return result.reshape(PRODUCT_COUNT, -1) * self.outlet_share
 
     # Events ------------------------------------------------------------------
 
@@ -308,9 +375,10 @@ class Market:
 
     def _sales(self, day: date, rng: np.random.Generator) -> pa.Table:
         demand = self.demand(day)
-        lines = rng.poisson(demand.sum(axis=0).mean())
+        lines = rng.poisson(demand.sum())
         receipts = max(1, round(lines / 1.6))
-        store = rng.choice(len(self.store_ids), receipts, p=self.store_share)
+        outlet = rng.choice(demand.shape[1], receipts, p=demand.sum(axis=0) / demand.sum())
+        store = outlet * STORES_PER_RETAILER + rng.integers(0, STORES_PER_RETAILER, receipts)
         hours = np.exp(-(((np.arange(24) - 16) / 5.0) ** 2)) + 0.02
         hour = rng.choice(24, receipts, p=hours / hours.sum())
         time = midnight_ms(day) + hour * 3_600_000 + rng.integers(0, 3_600_000, receipts)
@@ -318,12 +386,12 @@ class Market:
         # Ordering receipts by time makes the lines come out in time order too.
         order = np.argsort(time)
         store, time = store[order][receipt], time[order][receipt]
-        retailer = self.store_retailer[store]
+        retailer, outlet = self.store_retailer[store], store // STORES_PER_RETAILER
 
         product = np.empty(lines, dtype=np.int64)
-        for r in range(len(RETAILERS)):
-            rows = retailer == r
-            share = demand[:, r] / demand[:, r].sum()
+        for o in range(demand.shape[1]):
+            rows = outlet == o
+            share = demand[:, o] / demand[:, o].sum()
             product[rows] = rng.choice(PRODUCT_COUNT, rows.sum(), p=share)
 
         return_rate = np.full(PRODUCT_COUNT, RETURN_RATE)
@@ -353,7 +421,8 @@ class Market:
         demand = self.demand(day)
         count = rng.poisson(self.reviews_per_day)
         flat = rng.choice(demand.size, count, p=demand.ravel() / demand.sum())
-        product, retailer = np.divmod(flat, len(RETAILERS))
+        product, outlet = np.divmod(flat, demand.shape[1])
+        retailer = self.outlet_retailer[outlet]
         quality = self.quality.copy()
         changed = day >= RECIPE_CHANGE["date"]
         if changed:
@@ -368,6 +437,7 @@ class Market:
             "event_time": midnight_ms(day) + np.sort(rng.integers(0, _DAY_MS, count)),
             "product_id": self.product_ids[product],
             "retailer_id": [self.retailer_ids[r] for r in retailer],
+            "country": self.outlet_country[outlet],
             "reviewer_id": _hex_ids(rng, count, 8),
             "rating": rating,
             "review_text": texts,
@@ -430,6 +500,10 @@ class Market:
                 **CATEGORY_MOVE,
                 "product_id": str(self.product_ids[moved]),
                 "expect": "The move alone must not appear as category growth.",
+            },
+            "region_push": {
+                **REGION_PUSH,
+                "expect": "The brand takes share in that region and nowhere else.",
             },
             "double_delivery": {
                 **DOUBLE_DELIVERY,

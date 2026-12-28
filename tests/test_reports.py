@@ -4,6 +4,7 @@ Needs Postgres with the full history loaded: uv run pytest -m reports
 """
 
 import json
+import os
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -14,8 +15,9 @@ from psycopg.rows import dict_row
 
 pytestmark = pytest.mark.reports
 
-POSTGRES = "postgresql://finny:finny@127.0.0.1:5433/finny"
-KEY = Path("data/answer_key/history.json")
+DATA = os.environ.get("FINNY_DATA", "data")
+POSTGRES = os.environ.get("FINNY_POSTGRES", "postgresql://finny:finny@127.0.0.1:5433/finny")
+KEY = Path(DATA, "answer_key/history.json")
 
 
 @pytest.fixture(scope="module")
@@ -48,7 +50,7 @@ def test_every_day_of_history_matches_the_answer_key(db, key):
         day["brands"][row["brand"]] = row["revenue"]
     # Late sales injected by hand can fall in September. The key doesn't know about them.
     injected = set()
-    log = Path("data/answer_key/injected.jsonl")
+    log = Path(DATA, "answer_key/injected.jsonl")
     if log.exists():
         injected = {json.loads(line)["event_day"] for line in log.read_text("utf-8").splitlines()}
     expected = {
@@ -61,6 +63,44 @@ def test_every_day_of_history_matches_the_answer_key(db, key):
     }
     assert len(expected) > 600
     assert {day: found.get(day) for day in expected} == expected
+
+
+def test_every_country_matches_the_answer_key(db, key):
+    """Only whole months of history, because live and injected sales fall in later ones."""
+    expected: dict = {}
+    for day in key["days"]:
+        if day["date"] < "2026-09":
+            month = expected.setdefault(day["date"][:7], {})
+            for country, revenue in day["revenue_by_country"].items():
+                month[country] = month.get(country, 0) + Decimal(revenue)
+    found: dict = {}
+    for row in db.execute("""
+        SELECT to_char(month_start, 'YYYY-MM') AS month, country, sum(revenue) AS revenue
+        FROM core.agg_country_monthly WHERE month_start < '2026-09-01' GROUP BY 1, 2
+    """):
+        found.setdefault(row["month"], {})[row["country"]] = row["revenue"]
+    assert len(expected) == 20
+    assert found == expected
+
+
+def test_the_push_takes_share_only_in_its_region(db, planted):
+    event = planted["region_push"]
+    rows = db.execute(
+        """
+        SELECT region, sum(revenue) FILTER (WHERE brand = %(brand)s AND month_start >= %(date)s)
+                   / sum(revenue) FILTER (WHERE month_start >= %(date)s) AS after,
+               sum(revenue) FILTER (WHERE brand = %(brand)s AND month_start < %(date)s)
+                   / sum(revenue) FILTER (WHERE month_start < %(date)s) AS before
+        FROM core.agg_country_monthly GROUP BY region
+        """,
+        event,
+    ).fetchall()
+    assert len(rows) == 7
+    for row in rows:
+        if row["region"] == event["region"]:
+            assert row["after"] > Decimal("1.5") * row["before"]
+        else:
+            assert row["after"] < Decimal("1.15") * row["before"], row["region"]
 
 
 def test_price_rise_costs_the_brand_market_share(db, planted):

@@ -2,7 +2,7 @@ apiVersion: v3.1.0
 kind: DataContract
 id: product-review
 name: Product reviews
-version: 1.0.0
+version: 2.0.0
 status: active
 description:
   purpose: Customer reviews with a star rating and written text.
@@ -41,6 +41,17 @@ schema:
             metric: invalidValues
             arguments:
               pattern: '^R[0-9]{2}$'
+            mustBe: 0
+            severity: error
+      - name: country
+        logicalType: string
+        required: true
+        description: Country the review was written in.
+        quality:
+          - id: country_known
+            metric: invalidValues
+            arguments:
+              validValues: [United States, Canada, Mexico, Brazil, United Kingdom, Sweden, Germany, France, Italy, Spain, United Arab Emirates, South Africa, Japan, India, South Korea, Australia]
             mustBe: 0
             severity: error
       - name: reviewer_id

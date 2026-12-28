@@ -51,8 +51,33 @@ figures:
     - {ask: "Which brand gets the most praise for its texture?", sql: "SELECT brand, sum(positive_reviews) AS praise FROM mart_review_themes WHERE theme = 'texture' GROUP BY brand ORDER BY praise DESC LIMIT 1"}
     - {ask: "How many negative reviews about value were written in 2026?", sql: "SELECT sum(negative_reviews) AS negative FROM mart_review_themes WHERE theme = 'value' AND month_start >= '2026-01-01'"}
     - {ask: "Which subject do reviews mention most often?", sql: "SELECT theme, sum(reviews) AS reviews FROM mart_review_themes GROUP BY theme ORDER BY reviews DESC LIMIT 1"}
+  mart_country_scorecard:
+    - {ask: "Which country is growing the fastest?", sql: "SELECT country, revenue_growth FROM mart_country_scorecard ORDER BY revenue_growth DESC LIMIT 1"}
+    - {ask: "Which countries are performing better than last year?", sql: "SELECT country, revenue_growth FROM mart_country_scorecard WHERE revenue_growth > 0 ORDER BY revenue_growth DESC"}
+    - {ask: "Which countries are shrinking?", sql: "SELECT country, revenue_growth FROM mart_country_scorecard WHERE revenue_growth < 0 ORDER BY revenue_growth"}
+    - {ask: "How much did we sell in France this year?", sql: "SELECT revenue FROM mart_country_scorecard WHERE country = 'France'"}
+    - {ask: "Which country in South Europe has the best rating?", sql: "SELECT country, rating FROM mart_country_scorecard WHERE region = 'South Europe' ORDER BY rating DESC LIMIT 1"}
+    - {ask: "What is the biggest brand in each country?", sql: "SELECT country, top_brand FROM mart_country_scorecard ORDER BY country"}
+    - {ask: "Which three countries bring in the most money?", sql: "SELECT country, revenue FROM mart_country_scorecard ORDER BY revenue DESC LIMIT 3"}
+  mart_region_scorecard:
+    - {ask: "Which region sells the most?", sql: "SELECT region, revenue FROM mart_region_scorecard ORDER BY revenue DESC LIMIT 1"}
+    - {ask: "How fast is Latin America growing?", sql: "SELECT revenue_growth FROM mart_region_scorecard WHERE region = 'Latin America'"}
+    - {ask: "Compare the regions.", sql: "SELECT region, revenue, revenue_growth, top_brand FROM mart_region_scorecard ORDER BY revenue DESC"}
+    - {ask: "Which regions lost revenue?", sql: "SELECT region, revenue_growth FROM mart_region_scorecard WHERE revenue_growth < 0 ORDER BY revenue_growth"}
+    - {ask: "What part of world sales comes from West Europe?", sql: "SELECT revenue_share FROM mart_region_scorecard WHERE region = 'West Europe'"}
+    - {ask: "Which part of the world has the highest return rate?", sql: "SELECT region, return_rate FROM mart_region_scorecard ORDER BY return_rate DESC LIMIT 1"}
+  mart_country_brands:
+    - {ask: "Which brand is the biggest in Spain?", sql: "SELECT brand, sum(revenue) AS revenue FROM mart_country_brands WHERE country = 'Spain' GROUP BY brand ORDER BY revenue DESC LIMIT 1"}
+    - {ask: "Which brands sell best in Latin America?", sql: "SELECT brand, sum(revenue) AS revenue FROM mart_country_brands WHERE region = 'Latin America' GROUP BY brand ORDER BY revenue DESC"}
+    - {ask: "Which country buys the most sunscreen?", sql: "SELECT country, sum(revenue) AS revenue FROM mart_country_brands WHERE category = 'Sunscreen' GROUP BY country ORDER BY revenue DESC LIMIT 1"}
+    - {ask: "In which region does Halcyra sell the most?", sql: "SELECT region, sum(revenue) AS revenue FROM mart_country_brands WHERE brand = 'Halcyra' GROUP BY region ORDER BY revenue DESC LIMIT 1"}
+    - {ask: "What is Tindrel's share of shampoo in Brazil?", sql: "SELECT revenue_share FROM mart_country_brands WHERE brand = 'Tindrel' AND category = 'Shampoo' AND country = 'Brazil'"}
+    - {ask: "How much did Corvane grow in Canada?", sql: "SELECT sum(revenue) / sum(revenue_last_year) - 1 AS revenue_growth FROM mart_country_brands WHERE brand = 'Corvane' AND country = 'Canada'"}
+    - {ask: "How much body wash did Mexico buy, in dollars?", sql: "SELECT sum(revenue) AS revenue FROM mart_country_brands WHERE category = 'Body wash' AND country = 'Mexico'"}
+    - {ask: "Which category sells the most in Japan?", sql: "SELECT category, sum(revenue) AS revenue FROM mart_country_brands WHERE country = 'Japan' GROUP BY category ORDER BY revenue DESC LIMIT 1"}
 reviews:
   negative:
+    - What do people in Germany complain about?
     - What annoys buyers of Dewmarrow sunscreen?
     - What are the complaints about Morrowfen?
     - Why do people return Brackwater body wash?
@@ -66,6 +91,7 @@ reviews:
     - What are the best things about Halcyra shampoo?
     - What do fans enjoy about it?
   any:
+    - What do customers in Asia Pacific think of it?
     - Is Morrowfen body wash sticky?
     - How does Brackwater shampoo smell?
     - What do reviewers think of the texture?

@@ -15,6 +15,7 @@ NAMES = answer.Names(
     ["Corvane", "Tindrel"],
     ["Body wash", "Shampoo"],
     {"Corvane Repair Shampoo 400ml": ("P00001", "Corvane", "Shampoo")},
+    {"United States": "country", "Germany": "country", "North Europe": "region"},
 )
 
 
@@ -49,6 +50,18 @@ def test_names_are_found_in_a_question():
     assert answer.masked("Is Corvane shampoo good?", NAMES) == "Is the brand category good?"
 
 
+def test_places_are_found_under_other_names():
+    def place(text):
+        about = answer.mentioned(answer.with_full_places(text), NAMES)
+        return about.country or about.region
+
+    assert place("Sales in the US?") == place("How is the USA doing?") == "United States"
+    assert place("Who leads in northern europe?") == "North Europe"
+    assert place("Can you tell us which brand is best?") is None
+    assert answer.with_full_places("Korea or South Korea") == "South Korea or South Korea"
+    assert answer.masked("Is Corvane big in Germany?", NAMES) == "Is the brand big in the country?"
+
+
 def test_a_question_is_split_where_a_new_one_starts():
     assert answer.parts("What is its share, and what do people say?") == [
         "What is its share?",
@@ -64,6 +77,10 @@ def test_a_short_follow_up_reuses_the_question_before_it():
     follow = answer.follow_up
     assert follow("What about Tindrel?", earlier, NAMES) == earlier.replace("Corvane", "Tindrel")
     assert follow("and body wash?", earlier, NAMES) == earlier.replace("shampoo", "Body wash")
+    sales = "Which brand is the biggest in Germany?"
+    assert (
+        follow("and North Europe?", sales, NAMES) == "Which brand is the biggest in North Europe?"
+    )
     assert follow("What about Tindrel?", None, NAMES) == "What about Tindrel?"
     assert follow("Which brand is best?", earlier, NAMES) == "Which brand is best?"
 
@@ -78,8 +95,7 @@ def test_small_talk_is_not_a_question():
 @pytest.mark.parametrize(
     ("question", "reason"),
     [
-        ("which countries is performing better", "only the United States"),
-        ("Which region sells the most?", "aren't split by place"),
+        ("Which US state sells the most?", "not to states"),
         ("Which retailer sells the most?", "don't compare retailers"),
         ("Which brand makes the most profit?", "no costs"),
         ("Which age group buys the most sunscreen?", "who the buyers are"),
@@ -159,6 +175,15 @@ def test_a_question_gets_figures_and_reviews():
     assert reply.found.reviews
     assert {r["brand"] for r in reply.found.reviews} == {"Avelisse"}
     assert all(r["rating"] <= 2 for r in reply.found.reviews)
+
+
+@pytest.mark.assistant
+def test_places_get_figures_and_reviews_of_their_own():
+    reply = answer.answer("which countries is performing better")
+    assert "country_scorecard" in reply.figures.query and reply.figures.rows
+    reply = answer.answer("What do people in the UK complain about?")
+    assert {r["country"] for r in reply.found.reviews} == {"United Kingdom"}
+    assert "can't split" in answer.answer("Which product sells best in Germany?").message
 
 
 @pytest.mark.assistant

@@ -4,8 +4,9 @@
 
 Made by `finny score` from the questions and right answers in
 [questions.yml](questions.yml). They were written before the last round of tuning,
-and the assistant answered them once, after it. An earlier version got 18 of 30 in a
-first exam, whose questions then became [practice](practice.yml).
+and nothing has been tuned on them. They ask nothing about countries or regions. An
+earlier version got 18 of 30 in a first exam, whose questions then became
+[practice](practice.yml).
 
 | Kind of question | Right | Asked |
 | --- | --- | --- |
@@ -28,8 +29,8 @@ first exam, whose questions then became [practice](practice.yml).
 | 11 | Which brand leads the body wash category in units this year? | wrong figures |
 | 12 | What is the best-selling shampoo this year? | wrong figures |
 | 13 | How many sunscreens are on sale? | wrong figures |
-| 14 | Which Fennimore Bay product grew the most? | right |
-| 15 | Which products are new this year? | wrong figures |
+| 14 | Which Fennimore Bay product grew the most? | wrong figures |
+| 15 | Which products are new this year? | right |
 | 16 | What was the largest price rise for a Corvane product? | wrong figures |
 | 17 | How many units did Avelisse sell in the four weeks after its price changes in March 2026? | wrong figures |
 | 18 | How many negative reviews did Corvane get about scent? | no query |

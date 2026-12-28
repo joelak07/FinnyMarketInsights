@@ -41,7 +41,7 @@ jobs:
       - run: docker compose build spark
       - run: docker compose run --rm spark-test -m spark -k "${{ matrix.tests }}"
 
-  # The whole reporting pipeline, from an empty lake to the five planted events.
+  # The whole reporting pipeline, from an empty lake to the planted events.
   reports:
     runs-on: ubuntu-latest
     steps:

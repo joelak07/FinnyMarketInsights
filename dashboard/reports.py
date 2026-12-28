@@ -57,6 +57,35 @@ def share(category: str, period_type: str) -> pd.DataFrame:
     )
 
 
+def places(kind: str) -> pd.DataFrame:
+    """One row per country or per region."""
+    table = {"country": "mart_country_scorecard", "region": "mart_region_scorecard"}[kind]
+    return query(f"SELECT * FROM marts.{table} ORDER BY revenue DESC")
+
+
+def place_brands(kind: str, place: str, category: str | None) -> pd.DataFrame:
+    """Each brand's share in one country or region, this year and last."""
+    column = {"country": "country", "region": "region"}[kind]
+    return query(
+        f"""
+        WITH brands AS (
+            SELECT brand, sum(revenue) AS revenue, sum(revenue_last_year) AS revenue_last_year
+            FROM marts.mart_country_brands
+            WHERE {column} = %(place)s
+              AND (%(category)s::text IS NULL OR category = %(category)s)
+            GROUP BY brand
+        ), shares AS (
+            SELECT *, revenue / sum(revenue) OVER () AS revenue_share,
+                   revenue_last_year / sum(revenue_last_year) OVER () AS revenue_share_last_year
+            FROM brands
+        )
+        SELECT *, 100 * (revenue_share - revenue_share_last_year) AS share_change_points
+        FROM shares ORDER BY revenue DESC
+        """,
+        {"place": place, "category": category},
+    )
+
+
 def price_events() -> pd.DataFrame:
     """Price changes of a whole brand on one day, without rows blurred by a promotion's end."""
     return query("""
