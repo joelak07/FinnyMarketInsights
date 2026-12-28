@@ -7,9 +7,18 @@ test-paths: [tests]
 macro-paths: [macros]
 flags:
   send_anonymous_usage_stats: false
+on-run-start:
+  - "{{ create_users() }}"
+on-run-end:
+  - "grant usage on schema core, marts to reader"
+  - "create schema if not exists ops"
+  - "grant usage on schema core, lake, ops to monitor"
+  - "grant select on core.report_day, lake.day_load to monitor"
+  - "grant select on all tables in schema ops to monitor"
 models:
   finny:
     +materialized: table
+    +grants: {select: [reader]}
     dimensions: {+schema: core}
     facts: {+schema: core}
     marts: {+schema: marts}

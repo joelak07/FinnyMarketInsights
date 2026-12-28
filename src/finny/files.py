@@ -2,12 +2,15 @@
 
 A file is loaded when it is new or its contents have changed. Loading a file replaces every
 row that came from it before, so loading it twice gives the same result.
+
+Many files are loaded in parts, so memory use doesn't grow with the length of the history.
 """
 
 from __future__ import annotations
 
 import csv
 import hashlib
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -22,6 +25,9 @@ from pyspark.sql.window import Window
 
 from finny.contracts import Contract
 from finny.lake import LAKE, Tables, file_loads
+
+# With 1 GB of memory for Spark, loading all 6.6 million sales at once can run out.
+ROWS_AT_ONCE = 500_000
 
 _LOADS = "source STRING, source_file STRING, rows BIGINT, md5 STRING, loaded_at TIMESTAMP"
 
@@ -55,6 +61,19 @@ def landed(landing: Path, source: str) -> list[Landed]:
         return list(pool.map(lambda path: _inspect(landing, path), paths))
 
 
+def parts(files: list[Landed], limit: int) -> Iterator[list[Landed]]:
+    """Split the files, in order, into parts of at most `limit` rows, or one bigger file."""
+    part, rows = [], 0
+    for file in files:
+        if part and rows + file.rows > limit:
+            yield part
+            part, rows = [], 0
+        part.append(file)
+        rows += file.rows
+    if part:
+        yield part
+
+
 def load(
     spark: SparkSession,
     loaded: dict[str, Contract],
@@ -79,9 +98,9 @@ def load(
             if known.get(file.name) != file.md5
             or (start and end and file.day and start <= file.day <= end)
         ]
-        if todo:
-            _load(spark, tables, landing, todo)
-            _remember(spark, root, todo)
+        for part in parts(todo, ROWS_AT_ONCE):
+            _load(spark, tables, landing, part)
+            _remember(spark, root, part)
         counts[contract.name] = len(todo)
         print(f"{contract.name}: {len(todo)} files, {sum(f.rows for f in todo):,} rows", flush=True)
     return counts
@@ -127,11 +146,15 @@ def _load(spark: SparkSession, tables: Tables, landing: Path, files: list[Landed
         match.append("event_date")
     # A row is a repeat if its key came earlier in these files, or came from anywhere else.
     names = ", ".join(f"'{file.name}'" for file in files)
-    others = (
-        tables.read(spark, "clean")
-        .where(f"source_file IS NULL OR source_file NOT IN ({names})")
-        .select(*match, F.lit(True).alias("known"))
+    others = tables.read(spark, "clean").where(
+        f"source_file IS NULL OR source_file NOT IN ({names})"
     )
+    if contract.is_topic:
+        # The clean table is split by day, so open only the days these files hold.
+        days = passed.agg(F.min("event_date"), F.max("event_date")).first()
+        if days[0]:
+            others = others.where(F.col("event_date").between(*days))
+    others = others.select(*match, F.lit(True).alias("known"))
     first = Window.partitionBy(*key).orderBy("source_file")
     marked = passed.withColumn("n", F.row_number().over(first)).join(others, match, "left")
     is_repeat = (F.col("n") > 1) | F.col("known").isNotNull()

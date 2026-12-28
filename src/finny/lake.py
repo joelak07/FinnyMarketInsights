@@ -17,6 +17,7 @@ check works per file.
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -142,6 +143,13 @@ def balance(spark: SparkSession, tables: Tables) -> tuple[list[dict], list[str]]
     return days, problems
 
 
+def finished_totals(spark: SparkSession, tables: Tables) -> tuple[dict, DataFrame]:
+    """Records per table, and the broken ones themselves. Only finished Kafka batches count."""
+    last = tables.last_batch()
+    frames = {layer: tables.read(spark, layer).where(F.col("batch_id") <= last) for layer in LAYERS}
+    return {layer: frame.count() for layer, frame in frames.items()}, frames["quarantine"]
+
+
 def balance_files(spark: SparkSession, tables: Tables) -> tuple[dict, list[str]]:
     """The same check for loaded files. What was received is counted from the file itself."""
     loads = spark.read.format("delta").load(file_loads(tables.root))
@@ -176,7 +184,13 @@ def file_loads(root: Path = LAKE) -> str:
     return str(root / "file_loads")
 
 
-def report(spark: SparkSession, loaded: dict[str, Contract]) -> int:
+def report(
+    spark: SparkSession,
+    loaded: dict[str, Contract],
+    record: Callable[[list[tuple], list[str]], None] | None = None,
+) -> int:
+    """Print the counts and any problems. `record` can also keep them somewhere."""
+    results = []
     print(
         f"{'source':<16}{'received on':<13}{'raw':>10}{'clean':>10}{'duplicate':>11}{'broken':>8}"
     )
@@ -199,9 +213,12 @@ def report(spark: SparkSession, loaded: dict[str, Contract]) -> int:
             problems += found
         problems += repeated_keys(spark, tables)
         for received, d in lines:
+            results.append((contract.name, received, *(d[layer] for layer in LAYERS)))
             print(
                 f"{contract.name:<16}{received:<13}{d['raw']:>10,}{d['clean']:>10,}"
                 f"{d['duplicates']:>11,}{d['quarantine']:>8,}"
             )
+    if record:
+        record(results, problems)
     print("\n".join(problems) or "Balanced: nothing lost, nothing counted twice.")
     return 1 if problems else 0

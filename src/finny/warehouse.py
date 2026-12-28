@@ -32,6 +32,33 @@ CREATE TABLE IF NOT EXISTS lake.day_load (
 """
 
 
+_CHECKS = """
+CREATE SCHEMA IF NOT EXISTS ops;
+CREATE TABLE IF NOT EXISTS ops.balance_check (
+    checked_at timestamptz, passed boolean, problems text[]
+);
+CREATE TABLE IF NOT EXISTS ops.balance_count (
+    checked_at timestamptz, source text, received text,
+    raw bigint, clean bigint, duplicates bigint, quarantine bigint
+);
+"""
+
+
+def record_check(results: list[tuple], problems: list[str]) -> None:
+    """Keep the outcome of a balance check for the health dashboard."""
+    with psycopg.connect(POSTGRES) as db:
+        db.execute(_CHECKS)
+        now = db.execute("SELECT now()").fetchone()[0]
+        db.execute(
+            "INSERT INTO ops.balance_check VALUES (%s, %s, %s)", [now, not problems, problems]
+        )
+        with db.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO ops.balance_count VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                [(now, *result) for result in results],
+            )
+
+
 def publish(
     spark: SparkSession,
     loaded: dict[str, Contract],

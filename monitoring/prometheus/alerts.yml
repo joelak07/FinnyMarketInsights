@@ -1,0 +1,34 @@
+groups:
+  - name: stream
+    rules:
+      - alert: SparkIsDown
+        expr: up{job="spark"} == 0
+        for: 1m
+        annotations:
+          summary: Spark has stopped. Messages wait in Kafka for up to 7 days, so none are lost yet.
+
+      - alert: RecordsDoNotBalance
+        expr: sum by (topic) (finny_records_total{layer="raw"}) != sum by (topic) (finny_records_total{layer!="raw"})
+        annotations:
+          summary: "{{ $labels.topic }}: records were lost or counted twice."
+
+      # Both limits come from the data contracts. A quiet topic is not late, only a slow one.
+      - alert: DataIsLate
+        expr: finny_delay_seconds > finny_allowed_delay_seconds and time() - finny_last_batch_timestamp_seconds < 120
+        for: 1m
+        annotations:
+          summary: "{{ $labels.topic }}: records take longer to arrive than the contract allows."
+
+      - alert: NoNewData
+        expr: time() - max(finny_last_message_timestamp_seconds) > 300
+        annotations:
+          summary: Nothing has arrived for 5 minutes. Is the generator running?
+
+      # The market sends about 0.5% broken records on purpose.
+      - alert: ManyBrokenRecords
+        expr: >
+          sum by (topic) (increase(finny_records_total{layer="quarantine"}[5m]))
+          / sum by (topic) (increase(finny_records_total{layer="raw"}[5m])) > 0.02
+          and sum by (topic) (increase(finny_records_total{layer="quarantine"}[5m])) > 10
+        annotations:
+          summary: "{{ $labels.topic }}: more than 2% of new records break their contract."

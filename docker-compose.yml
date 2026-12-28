@@ -79,8 +79,8 @@ services:
     restart: on-failure
     depends_on:
       setup: {condition: service_completed_successfully}
-    # Spark's own page, while the stream runs.
-    ports: ["127.0.0.1:4040:4040"]
+    # Spark's own page, and its measurements for Prometheus.
+    ports: ["127.0.0.1:4040:4040", "127.0.0.1:8000:8000"]
     environment: *finny-env
     # The data folder is not mounted, so the stream can't read the answer key.
     volumes: ["lake:/lake"]
@@ -93,6 +93,44 @@ services:
     mem_limit: 2g
     environment: {FINNY_SPARK_MEMORY: 1g}
     volumes: ["lake:/lake:ro"]
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    mem_limit: 256m
+    ports: ["127.0.0.1:9090:9090"]
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=15d"]
+    volumes: ["./monitoring/prometheus:/etc/prometheus:ro", "prometheus-data:/prometheus"]
+
+  # Shows the stream while streaming, and the reports while Postgres is running.
+  grafana:
+    image: grafana/grafana:13.4.1
+    mem_limit: 512m
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      # Anyone on this PC can look without signing in. Everything is set up from files.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/dashboards/stream.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/etc/dashboards:ro
+
+  # The analyst's pages. It only needs Postgres, so Airflow can be stopped.
+  dashboard:
+    build: {context: ., target: dashboard}
+    image: finny-dashboard:local
+    profiles: [batch]
+    mem_limit: 512m
+    depends_on:
+      postgres: {condition: service_healthy}
+    ports: ["127.0.0.1:8501:8501"]
+    environment: {FINNY_DASHBOARD_POSTGRES: "postgresql://reader:reader@postgres:5432/finny"}
 
   postgres:
     image: postgres:17
@@ -152,7 +190,10 @@ services:
     image: finny-spark:local
     profiles: [tools]
     mem_limit: 2560m
-    environment: {FINNY_POSTGRES: "postgresql://finny:finny@postgres:5432/finny"}
+    environment:
+      FINNY_POSTGRES: postgresql://finny:finny@postgres:5432/finny
+      # Spark uses about 1.3 GB more than this. At 1.5 GB, a full load ran out of memory.
+      FINNY_SPARK_MEMORY: 1g
     volumes: ["./data/landing:/data/landing:ro", "lake:/lake"]
 
   # And the last step: docker compose run --rm dbt build
@@ -188,3 +229,4 @@ volumes:
   kafka-data:
   lake:
   postgres-data:
+  prometheus-data:

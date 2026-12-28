@@ -56,6 +56,26 @@ def test_files_load_once_and_a_changed_file_replaces_its_rows(spark, loaded, lan
     assert totals(spark, tables) == (80, 80, 0, 0)
 
 
+def test_loading_in_parts_still_finds_repeats(spark, loaded, landing, market, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(files, "ROWS_AT_ONCE", 60)
+    table = market.day(DAY).sales.slice(40, 20)
+    pq.write_table(table, landing / "sales_line" / f"date={DAY}" / "part-1.parquet")
+    root = landing.parent / "lake"
+    tables = lake.Tables(loaded["sales_line"], root)
+    contract = {"sales_line": loaded["sales_line"]}
+    assert files.load(spark, contract, landing, root) == {"sales_line": 3}
+    # Ten sales are in both files of the second day, which are loaded one after the other.
+    assert totals(spark, tables) == (125, 110, 15, 0)
+    assert files.load(spark, contract, landing, root, DAY, DAY) == {"sales_line": 2}
+    assert totals(spark, tables) == (125, 110, 15, 0)
+
+
+def test_files_are_split_by_rows():
+    landed = [files.Landed("s", f"s/{n}", rows, "") for n, rows in enumerate([5, 5, 20, 1, 9, 1])]
+    split = [[file.rows for file in part] for part in files.parts(landed, 10)]
+    assert split == [[5, 5], [20], [1, 9], [1]]
+
+
 def test_a_sale_that_already_arrived_live_is_a_duplicate(spark, loaded, landing, market):  # noqa: F811
     contract = loaded["sales_line"]
     root = landing.parent / "lake"

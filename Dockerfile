@@ -1,4 +1,4 @@
-# Three images: finny (the default), spark, and airflow, which includes everything in spark.
+# Four images: finny (the default), dashboard, spark, and airflow, which includes all of spark.
 FROM python:3.13-slim AS base
 WORKDIR /app
 COPY requirements.txt ./
@@ -22,7 +22,8 @@ COPY pyproject.toml ./
 COPY src ./src
 COPY contracts ./contracts
 COPY dbt ./dbt
-ENV PYTHONPATH=/app/src FINNY_DATA=/data FINNY_LAKE=/lake PYTHONUNBUFFERED=1
+# Java's libraries keep freed memory for each thread. Two pools instead of dozens keep it small.
+ENV PYTHONPATH=/app/src FINNY_DATA=/data FINNY_LAKE=/lake PYTHONUNBUFFERED=1 MALLOC_ARENA_MAX=2
 ENTRYPOINT ["python", "-m", "finny"]
 
 # Airflow starts Spark and dbt as ordinary commands in its own container. The alternative, a
@@ -37,6 +38,15 @@ COPY --from=spark /opt/java/openjdk /opt/java/openjdk
 COPY --from=spark /usr/local/lib/python3.13/site-packages /opt/finny/lib/python3.13/site-packages
 COPY --from=spark /app /app
 COPY airflow/dags /opt/airflow/dags
+
+FROM base AS dashboard
+COPY requirements-dashboard.txt ./
+RUN pip install --no-cache-dir -r requirements-dashboard.txt
+COPY dashboard ./dashboard
+# Only this image's own files are needed offline, so no usage statistics are sent.
+ENV PYTHONUNBUFFERED=1 STREAMLIT_BROWSER_GATHER_USAGE_STATS=false STREAMLIT_SERVER_HEADLESS=true \
+  STREAMLIT_CLIENT_TOOLBAR_MODE=viewer
+CMD ["streamlit", "run", "dashboard/app.py", "--server.address=0.0.0.0", "--server.port=8501"]
 
 FROM base AS finny
 COPY pyproject.toml ./

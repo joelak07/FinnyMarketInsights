@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections import Counter
 from collections.abc import Callable
 from functools import partial
 
@@ -24,7 +25,8 @@ from pyspark.sql.window import Window
 
 from finny import kafka
 from finny.contracts import Contract
-from finny.lake import Tables
+from finny.lake import Tables, finished_totals
+from finny.metrics import StreamMetrics, short_reason
 
 MAX_MESSAGES_PER_BATCH = 20_000
 TRIGGER = "15 seconds"
@@ -87,6 +89,7 @@ def process(
     query_id: str,
     lookup: Lookup,
     after: Callable[[str], None] = lambda step: None,
+    metrics: StreamMetrics | None = None,
 ) -> None:
     """Write one batch. `after` is called when each table is written, so tests can crash there."""
     contract = tables.contract
@@ -128,10 +131,49 @@ def process(
             append(_duplicates(spark, tables, passed, dates), "duplicates")
         failed = checked.where(F.size("reasons") > 0)
         append(failed.select(*SOURCE_COLUMNS, "key", "value", "schema_id", "reasons"), "quarantine")
+        if metrics:
+            _measure(metrics, spark, tables, batch_id, raw, failed, dates)
     finally:
         raw.unpersist()
         if checked is not None:
             checked.unpersist()
+
+
+def _measure(
+    metrics: StreamMetrics,
+    spark: SparkSession,
+    tables: Tables,
+    batch_id: int,
+    raw: DataFrame,
+    failed: DataFrame,
+    dates: list,
+) -> None:
+    """Report the batch. Clean and duplicates are counted in the tables, not worked out."""
+    mine = F.col("batch_id") == batch_id
+    seen = raw.agg(
+        F.count("*").alias("rows"),
+        F.min("kafka_time").cast("double").alias("oldest"),
+        F.max("kafka_time").cast("double").alias("newest"),
+    ).first()
+    if not seen["rows"]:
+        return  # The first batch of a new topic can be empty.
+    reasons = _by_reason(failed)
+    clean = tables.read(spark, "clean").where(F.col("event_date").isin(dates) & mine)
+    records = {
+        "raw": seen["rows"],
+        "clean": clean.count() if dates else 0,
+        "duplicates": tables.read(spark, "duplicates").where(mine).count(),
+        "quarantine": sum(reasons.values()),
+    }
+    metrics.batch(tables.contract.name, records, reasons, seen["oldest"], seen["newest"])
+
+
+def _by_reason(failed: DataFrame) -> dict[str, int]:
+    """Broken records by their first reason."""
+    counts: Counter[str] = Counter()
+    for row in failed.groupBy(F.col("reasons")[0].alias("reason")).count().collect():
+        counts[short_reason(row["reason"])] += row["count"]
+    return dict(counts)
 
 
 def _merge(spark: SparkSession, tables: Tables, passed: DataFrame, dates: list) -> None:
@@ -179,9 +221,14 @@ def _query_id(tables: Tables) -> str:
 
 
 def _write_batch(
-    batch: DataFrame, batch_id: int, tables: Tables, lookup: Lookup, after: Callable[[str], None]
+    batch: DataFrame,
+    batch_id: int,
+    tables: Tables,
+    lookup: Lookup,
+    after: Callable[[str], None],
+    metrics: StreamMetrics | None,
 ) -> None:
-    process(batch, batch_id, tables, _query_id(tables), lookup, after)
+    process(batch, batch_id, tables, _query_id(tables), lookup, after, metrics)
     print(f"{tables.contract.name}: batch {batch_id} written", flush=True)
 
 
@@ -199,6 +246,7 @@ def run(
 ) -> None:
     """Run one query per topic, so a problem in one topic's data can be traced to it."""
     client = kafka.registry()
+    metrics = None if once else StreamMetrics()
     queries = []
     for contract in loaded.values():
         if not contract.is_topic:
@@ -207,6 +255,10 @@ def run(
         tables.create(spark)
         lookup = partial(kafka.writer_schema, client, name=contract.name)
         after = partial(_crash, crash_after)
+        if metrics:
+            records, broken = finished_totals(spark, tables)
+            metrics.start(contract, records, _by_reason(broken))
+        write = partial(_write_batch, tables=tables, lookup=lookup, after=after, metrics=metrics)
         messages = (
             spark.readStream.format("kafka")
             .option("kafka.bootstrap.servers", kafka.BOOTSTRAP)
@@ -222,9 +274,12 @@ def run(
             messages.writeStream.queryName(contract.name)
             .option("checkpointLocation", str(tables.checkpoint))
             .trigger(**trigger)
-            .foreachBatch(partial(_write_batch, tables=tables, lookup=lookup, after=after))
+            .foreachBatch(write)
             .start()
         )
+    if metrics:
+        metrics.watch(queries)
+        metrics.serve()
     try:
         if once:
             for query in queries:

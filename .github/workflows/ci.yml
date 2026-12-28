@@ -17,6 +17,8 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest
+      - run: docker compose run --rm --no-deps --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
+      - run: docker compose run --rm --no-deps --entrypoint promtool prometheus test rules /etc/prometheus/alerts_test.yml
 
   kafka:
     runs-on: ubuntu-latest
@@ -47,7 +49,8 @@ jobs:
       - uses: astral-sh/setup-uv@v7
       - run: uv sync --locked
       - run: uv run finny history
-      - run: docker compose --profile batch build
+      # Only the image this job needs, without the build cache, or the disk fills up.
+      - run: docker compose build airflow && docker builder prune --all --force
       - run: docker compose up -d --wait postgres
       - run: docker compose run --rm airflow bash -c "airflow db migrate && airflow dags test market_reports"
       - run: uv run pytest -m reports

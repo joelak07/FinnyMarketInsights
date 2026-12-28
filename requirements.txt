@@ -43,7 +43,7 @@ joserfc==1.8.0
     # via authlib
 numpy==2.5.5
     # via finny (pyproject.toml)
-pyarrow==27.0.0
+pyarrow==26.0.1
     # via finny (pyproject.toml)
 pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
     # via cffi

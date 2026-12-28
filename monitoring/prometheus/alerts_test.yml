@@ -1,0 +1,72 @@
+# docker compose run --rm --no-deps --entrypoint promtool prometheus test rules /etc/prometheus/alerts_test.yml
+rule_files: [alerts.yml]
+evaluation_interval: 15s
+
+tests:
+  - name: A healthy stream raises nothing
+    interval: 1m
+    input_series:
+      - {series: 'up{job="spark"}', values: 1x20}
+      - {series: 'finny_records_total{topic="sales_line", layer="raw"}', values: 0+400x20}
+      - {series: 'finny_records_total{topic="sales_line", layer="clean"}', values: 0+394x20}
+      - {series: 'finny_records_total{topic="sales_line", layer="duplicates"}', values: 0+4x20}
+      - {series: 'finny_records_total{topic="sales_line", layer="quarantine"}', values: 0+2x20}
+      - {series: 'finny_allowed_delay_seconds{topic="sales_line"}', values: 300x20}
+      - {series: 'finny_delay_seconds{topic="sales_line"}', values: 20x20}
+      - {series: 'finny_last_batch_timestamp_seconds{topic="sales_line"}', values: 0+60x20}
+      - {series: 'finny_last_message_timestamp_seconds{topic="sales_line"}', values: 0+60x20}
+    promql_expr_test:
+      - {expr: 'count(ALERTS)', eval_time: 10m, exp_samples: []}
+
+  - name: Spark stops
+    interval: 1m
+    input_series:
+      - {series: 'up{job="spark"}', values: 1x4 0x10}
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 8m
+        exp_samples: [{labels: '{alertname="SparkIsDown"}', value: 1}]
+
+  - name: One record is lost
+    interval: 1m
+    input_series:
+      - {series: 'finny_records_total{topic="sales_line", layer="raw"}', values: 100x10}
+      - {series: 'finny_records_total{topic="sales_line", layer="clean"}', values: 99x10}
+      - {series: 'finny_records_total{topic="sales_line", layer="quarantine"}', values: 0x10}
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 5m
+        exp_samples: [{labels: '{alertname="RecordsDoNotBalance"}', value: 1}]
+
+  - name: Records arrive later than the contract allows
+    interval: 1m
+    input_series:
+      - {series: 'finny_allowed_delay_seconds{topic="sales_line"}', values: 300x10}
+      - {series: 'finny_delay_seconds{topic="sales_line"}', values: 400x10}
+      - {series: 'finny_last_batch_timestamp_seconds{topic="sales_line"}', values: 0+60x10}
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 5m
+        exp_samples: [{labels: '{alertname="DataIsLate"}', value: 1}]
+
+  - name: The generator stops
+    interval: 1m
+    input_series:
+      - {series: 'finny_last_message_timestamp_seconds{topic="sales_line"}', values: 60x10}
+      - {series: 'finny_last_message_timestamp_seconds{topic="price_change"}', values: 0x10}
+    promql_expr_test:
+      - {expr: 'count(ALERTS)', eval_time: 5m, exp_samples: []}
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 8m
+        exp_samples: [{labels: '{alertname="NoNewData"}', value: 1}]
+
+  - name: One record in twenty is broken
+    interval: 1m
+    input_series:
+      - {series: 'finny_records_total{topic="sales_line", layer="raw"}', values: 0+400x10}
+      - {series: 'finny_records_total{topic="sales_line", layer="clean"}', values: 0+380x10}
+      - {series: 'finny_records_total{topic="sales_line", layer="quarantine"}', values: 0+20x10}
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 8m
+        exp_samples: [{labels: '{alertname="ManyBrokenRecords"}', value: 1}]

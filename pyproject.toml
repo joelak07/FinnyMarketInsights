@@ -19,12 +19,14 @@ dependencies = [
 finny = "finny.cli:main"
 
 [dependency-groups]
-dev = ["psycopg[binary]>=3.2", "pytest>=8", "ruff>=0.8"]
+dev = ["prometheus-client>=0.24", "pytest>=8", "ruff>=0.8", { include-group = "dashboard" }]
+dashboard = ["psycopg[binary]>=3.2", "streamlit==1.69.0"]
 # Only used inside the containers. Delta Lake 4.5.0 accepts PySpark 4.1.0 to 4.3.0.
 spark = [
   "dbt-core==1.12.8",
   "dbt-postgres==1.11.0",
   "delta-spark==4.5.0",
+  "prometheus-client>=0.24",
   "psycopg[binary]>=3.2",
   "pyspark==4.3.0",
   "pytest>=8",

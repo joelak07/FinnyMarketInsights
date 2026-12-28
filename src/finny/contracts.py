@@ -59,6 +59,20 @@ class Contract:
         keys = [f for f in self.fields if f.get("primaryKey")]
         return [f["name"] for f in sorted(keys, key=lambda f: f["primaryKeyPosition"])]
 
+    @property
+    def latency_seconds(self) -> float:
+        """How long a record may take to arrive, from the contract's service level."""
+        units = {"s": 1, "m": 60, "h": 3600, "d": 86_400}
+        for rule in self.spec.get("slaProperties", []):
+            if rule["property"] == "latency":
+                return rule["value"] * units[rule["unit"]]
+        raise ValueError(f"{self.name}: the contract gives no latency")
+
+    @property
+    def reasons(self) -> list[str]:
+        """Every reason for which a readable record can be refused."""
+        return [reason for f in self.fields for _, reason in _spark_rules(f, f["name"])]
+
     @cached_property
     def avro_schema(self) -> dict[str, Any]:
         fields = []
@@ -187,6 +201,12 @@ def _sql_text(value: str) -> str:
 
 def _spark_checks(field: dict[str, Any], column: str) -> list[str]:
     """One SQL expression per rule: the reason if the rule is broken, otherwise null."""
+    rules = _spark_rules(field, column)
+    return [f"CASE WHEN {test} THEN {_sql_text(reason)} END" for test, reason in rules]
+
+
+def _spark_rules(field: dict[str, Any], column: str) -> list[tuple[str, str]]:
+    """Each rule as the SQL test that finds a broken record, and the reason to give."""
     name = field["name"]
     limits = field.get("logicalTypeOptions", {})
     trimmed = f"regexp_replace({column}, {_sql_text(r'(?U)^\s+|\s+$')}, '')"
@@ -212,7 +232,7 @@ def _spark_checks(field: dict[str, Any], column: str) -> list[str]:
         if pattern:
             broken.append(f"NOT {column} RLIKE {_sql_text(pattern)}")
         rules.append((" OR ".join(broken), f"breaks {rule_id}"))
-    return [f"CASE WHEN {test} THEN {_sql_text(f'{name}: {why}')} END" for test, why in rules]
+    return [(test, f"{name}: {why}") for test, why in rules]
 
 
 def _quality_rules(field: dict[str, Any]) -> list[tuple[str, list | None, str | None]]:

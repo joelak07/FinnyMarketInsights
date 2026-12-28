@@ -49,7 +49,8 @@ def _parser() -> argparse.ArgumentParser:
         batch.add_argument("--to", dest="end", type=_optional_date, help="up to and including here")
 
     commands.add_parser("dbt-sources", help="write dbt/models/sources.yml from the contracts")
-    commands.add_parser("check", help="check that the lake lost and duplicated nothing")
+    check = commands.add_parser("check", help="check that the lake lost and duplicated nothing")
+    check.add_argument("--record", action="store_true", help="also keep the result in Postgres")
 
     fault = commands.add_parser("inject", help="cause a problem on purpose")
     fault.add_argument(
@@ -104,7 +105,7 @@ def _spark(args: argparse.Namespace) -> int:
         return 2
     spark = lake.session()
     if args.command == "check":
-        return lake.report(spark, loaded)
+        return lake.report(spark, loaded, warehouse.record_check if args.record else None)
     if args.command == "stream":
         stream.run(spark, loaded, args.once, args.crash_after)
     elif args.command == "load":

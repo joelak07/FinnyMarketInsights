@@ -145,6 +145,7 @@ pathspec==1.0.4
     #   dbt-core
 pluggy==1.7.0
     # via pytest
+prometheus-client==0.27.0
 protobuf==6.33.6
     # via
     #   dbt-adapters
@@ -158,7 +159,7 @@ psycopg2-binary==2.9.13
     # via dbt-postgres
 py4j==0.10.9.9
     # via pyspark
-pyarrow==27.0.0
+pyarrow==26.0.1
     # via finny
 pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
     # via cffi

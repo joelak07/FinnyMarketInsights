@@ -1,0 +1,5 @@
+apiVersion: 1
+providers:
+  - name: finny
+    folder: ""
+    options: {path: /etc/dashboards}

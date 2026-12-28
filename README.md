@@ -4,9 +4,9 @@ FinnyMarketInsights shows a Consumer Market Insights analyst which products, bra
 are winning in a market, and why. It processes live sales and customer reviews from a simulated
 US personal care market, runs offline on one PC, and uses only free tools.
 
-Phases 1 to 3 are in place: the market generator, data contracts, Kafka, a schema registry, a
-Spark job that sorts every message into Delta Lake tables, and an Airflow pipeline that turns
-them into the analyst's answer tables with dbt. The
+Phases 1 to 4 are in place: the market generator, data contracts, Kafka, a schema registry, a
+Spark job that sorts every message into Delta Lake tables, an Airflow pipeline that turns them
+into the analyst's answer tables with dbt, a dashboard for the analyst, and monitoring. The
 [design](docs/architecture.md) covers the full platform, including the parts not built yet.
 
 ## Run it
@@ -43,6 +43,16 @@ docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-s
 Stop with `docker compose stop`. The stream continues from the same place next time. To start
 again from the first live day, run `docker compose down -v` and delete `data/state` and
 `data/answer_key/injected.jsonl`.
+
+## Watch the stream
+
+Open http://127.0.0.1:3000 while the stack is up. Grafana shows the records per table, the delay
+from Kafka to the clean table, the reasons for broken records, and any alerts. The figure to
+watch is "Records not accounted for", which must be 0.
+
+Prometheus raises an alert when Spark stops, records don't balance, data arrives later than its
+contract allows, nothing arrives, or more than 2% of new records are broken. To see one, run
+`docker compose stop spark` and wait two minutes.
 
 ## Cause a problem on purpose
 
@@ -87,7 +97,7 @@ Airflow, which needs about 7 GB for its containers:
 ```
 docker compose stop
 docker compose --profile batch build
-docker compose up -d airflow
+docker compose up -d airflow dashboard grafana
 ```
 
 Open http://127.0.0.1:8080 to watch the `market_reports` pipeline. It starts by itself the first
@@ -99,7 +109,23 @@ time, and loads the 21 months of history. Later runs only copy the days that cha
 4. `build_and_test_reports` rebuilds those days with dbt and tests the result.
 
 To redo a past day, trigger the pipeline with the dates in `rebuild_from` and `rebuild_to`. The
-answer tables are in Postgres, in the `marts` schema:
+state of the last run is in Grafana, under Reports.
+
+## Use the dashboard
+
+Open http://127.0.0.1:8501. Each page answers one of the analyst's questions:
+
+| Page | Question |
+| --- | --- |
+| Products | Which products sold better this year than last? |
+| Market share | Which brands are losing market share? |
+| Brand scorecard | Which brands are doing better overall? |
+| Price changes | Did a price change help or hurt? |
+| Reviews | What do customers praise or complain about? |
+
+Choose your company in the sidebar, and its brands are shown in blue. The dashboard only needs
+Postgres, so Airflow can be stopped. Its database account can read the answer tables and nothing
+else. The same tables can be queried directly, in the `marts` schema:
 
 ```
 docker compose exec postgres psql -U finny -c "select brand, market_share, share_change_points, revenue_growth, rating from marts.mart_brand_scorecard order by share_change_points"
@@ -128,7 +154,8 @@ docker compose run --rm spark-test -m spark
 docker compose run --rm spark-test -m lake
 ```
 
-To check the finished reports against the answer key, including the five planted events:
+To check the finished reports against the answer key, including the five planted events, and to
+open every dashboard page:
 
 ```
 uv run pytest -m reports

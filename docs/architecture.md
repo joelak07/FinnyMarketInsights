@@ -200,7 +200,7 @@ The platform runs in three modes, one at a time, and the largest is planned at a
 | Ollama, running on Windows | – | – | 2.5 |
 | **Total** | **6.5** | **8.2** | **5.0** |
 
-These are planning limits, not measurements, and each build phase will test them. Airflow is the tightest: its standard Docker setup asks for at least 4 GB, so this design uses the lighter LocalExecutor without Celery or Redis. Airflow, Spark and dbt share one container with a 5 GB limit, and used 3.4 GB at most in tests. A container per task would need access to Docker itself, which means control of the whole PC.
+These are planning limits, not measurements, and each build phase will test them. Airflow is the tightest: its standard Docker setup asks for at least 4 GB, so this design uses the lighter LocalExecutor without Celery or Redis. Airflow, Spark and dbt share one container with a 5 GB limit, and used 3.4 GB at most in tests. The history is loaded in parts of 500,000 rows, because loading all 6.6 million sales at once ran out of memory. A container per task would need access to Docker itself, which means control of the whole PC.
 
 The internet is needed once, to download the Docker images and models. After that, everything works offline.
 

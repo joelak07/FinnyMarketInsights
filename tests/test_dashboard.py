@@ -1,0 +1,79 @@
+"""Open every dashboard page and try its choices. Needs the finished reports in Postgres.
+
+uv run pytest -m reports
+"""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("streamlit")
+
+from streamlit.testing.v1 import AppTest  # noqa: E402
+
+pytestmark = pytest.mark.reports
+
+FOLDER = Path(__file__).parent.parent / "dashboard"
+sys.path.insert(0, str(FOLDER))
+
+
+def show(title: str) -> None:
+    import app
+    import streamlit as st
+
+    st.session_state.setdefault("owner", "Northmere Group")
+    app.PAGES[title][0]()
+
+
+def open_page(title: str) -> AppTest:
+    page = AppTest.from_function(show, args=(title,), default_timeout=60).run()
+    assert not page.exception, page.exception
+    return page
+
+
+def test_the_app_starts_and_shows_how_current_it_is():
+    page = AppTest.from_file(FOLDER / "app.py", default_timeout=60).run()
+    assert not page.exception
+    assert not page.error
+    assert "Complete up to" in page.sidebar.caption[0].value
+
+
+@pytest.mark.parametrize(
+    "title", ["Products", "Market share", "Brand scorecard", "Price changes", "Reviews"]
+)
+def test_every_choice_on_a_page_works(title):
+    page = open_page(title)
+    for position in range(len(page.selectbox)):
+        for option in page.selectbox[position].options[:12]:
+            page.selectbox[position].select(option).run()
+            assert not page.exception, (option, page.exception)
+            if position >= len(page.selectbox):
+                break  # This choice has nothing to show, so later boxes are gone.
+        page = open_page(title)
+
+
+def test_the_price_page_finds_the_planted_price_rise():
+    planted = json.loads(Path("data/answer_key/history.json").read_text("utf-8"))["planted_events"]
+    page = open_page("Price changes")
+    page.selectbox(key="price_brand").select(planted["price_rise"]["brand"]).run()
+    assert "1 March 2026: +12.0%" in page.selectbox[1].value
+    assert "hurt Avelisse's revenue" in page.subheader[0].value
+
+
+def test_the_reviews_page_shows_the_scent_complaints_first():
+    planted = json.loads(Path("data/answer_key/history.json").read_text("utf-8"))["planted_events"]
+    page = open_page("Reviews")
+    page.selectbox(key="review_brand").select(planted["recipe_change"]["brand"]).run()
+    names = {row["product_id"]: row["product_name"] for _, row in dashboard_products().iterrows()}
+    page.selectbox[1].select(names[planted["recipe_change"]["product_id"]]).run()
+    assert not page.exception
+    assert page.selectbox[3].label == "Look closer at a theme"
+    assert page.selectbox[3].value == "scent"
+
+
+def dashboard_products():
+    import reports
+
+    return reports.products()

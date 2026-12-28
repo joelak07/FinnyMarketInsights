@@ -17,6 +17,8 @@ ENVIRONMENT = {
     "JAVA_HOME": "/opt/java/openjdk",
     "FINNY_DATA": "/data",
     "FINNY_LAKE": "/lake",
+    "FINNY_SPARK_MEMORY": "1g",
+    "MALLOC_ARENA_MAX": "2",
     "FINNY_POSTGRES_HOST": "postgres",
     "FINNY_POSTGRES_PORT": "5432",
 }
@@ -54,7 +56,7 @@ with DAG(
 ) as dag:
     (
         step("load_files", f"finny load {DAYS}")
-        >> step("check_balance", "finny check")
+        >> step("check_balance", "finny check --record")
         >> step("copy_to_postgres", f"finny publish {DAYS}")
         >> step("build_and_test_reports", "dbt.cli.main build", folder="/app/dbt")
     )

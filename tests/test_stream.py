@@ -12,6 +12,7 @@ pytest.importorskip("pyspark")
 import fastavro  # noqa: E402
 
 from finny import contracts, lake, live, stream  # noqa: E402
+from finny.metrics import StreamMetrics  # noqa: E402
 
 pytestmark = pytest.mark.spark
 
@@ -196,3 +197,45 @@ def test_every_planted_broken_record_is_caught(spark, tables, market):
     values = [v if isinstance(v, bytes) else encode(tables.contract.avro_schema, v) for v in broken]
     stream.process(kafka_batch(spark, values), 0, tables, "query", lookup_for(tables.contract))
     assert totals(spark, tables) == (40, 0, 0, 40)
+
+
+def test_the_measurements_continue_after_a_restart(spark, tables, sales):
+    contract = tables.contract
+    good = [encode(contract.avro_schema, r) for r in sales[:6]]
+    negative = encode(contract.avro_schema, {**sales[6], "quantity": -1})
+    lookup = lookup_for(contract)
+
+    def measured(metrics):
+        found = {}
+        for family in metrics.collect():
+            for sample in family.samples:
+                labels = (sample.labels.get("layer"), sample.labels.get("reason"))
+                found[(sample.name, *filter(None, labels))] = sample.value
+        return found
+
+    before = StreamMetrics()
+    before.start(contract, {}, {})
+    # The first batch of a new topic can be empty.
+    stream.process(kafka_batch(spark, []), 0, tables, "query", lookup, metrics=before)
+    values = [*good[:4], good[0], b"not avro", negative]
+    stream.process(kafka_batch(spark, values), 1, tables, "query", lookup, metrics=before)
+    first = measured(before)
+    layers = ("raw", "clean", "duplicates", "quarantine")
+    assert [first["finny_records_total", layer] for layer in layers] == [7, 4, 1, 2]
+    broken = {k[1]: n for k, n in first.items() if k[0] == "finny_broken_records_total" and n}
+    assert broken.pop("unreadable") == 1
+    assert [name.split(":")[0] for name in broken] == ["quantity"]
+    assert first["finny_allowed_delay_seconds",] == contract.latency_seconds
+
+    after = StreamMetrics()  # What a restarted stream does.
+    records, quarantine = lake.finished_totals(spark, tables)
+    after.start(contract, records, stream._by_reason(quarantine))
+    second = measured(after)
+    assert {k: n for k, n in second.items() if k[0].endswith("_total")} == {
+        k: n for k, n in first.items() if k[0].endswith("_total")
+    }
+    stream.process(
+        kafka_batch(spark, good[4:], first_offset=7), 2, tables, "query", lookup, metrics=after
+    )
+    third = measured(after)
+    assert [third["finny_records_total", layer] for layer in layers] == [9, 6, 1, 2]

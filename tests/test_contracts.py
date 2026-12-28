@@ -76,3 +76,12 @@ def test_dbt_sources_are_up_to_date(loaded):
     """If this fails, run: uv run finny dbt-sources"""
     path = Path(__file__).parent.parent / "dbt" / "models" / "sources.yml"
     assert path.read_text(encoding="utf-8") == contracts.dbt_sources(loaded)
+
+
+def test_every_topic_gives_its_delay_and_its_reasons(loaded):
+    assert {c.name: c.latency_seconds for c in loaded.values() if c.is_topic}
+    for contract in loaded.values():
+        assert len(set(contract.reasons)) == len(contract.reasons)
+        # Each reason shown on the dashboard must be one that the checks can give.
+        for reason in contract.reasons:
+            assert reason.replace("'", "''") in contract.spark_violations("record")
