@@ -1,0 +1,17 @@
+name: finny
+version: "1.0.0"
+profile: finny
+model-paths: [models]
+seed-paths: [seeds]
+test-paths: [tests]
+macro-paths: [macros]
+flags:
+  send_anonymous_usage_stats: false
+models:
+  finny:
+    +materialized: table
+    dimensions: {+schema: core}
+    facts: {+schema: core}
+    marts: {+schema: marts}
+seeds:
+  finny: {+schema: core}

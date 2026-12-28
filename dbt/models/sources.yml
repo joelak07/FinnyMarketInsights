@@ -1,0 +1,110 @@
+# Generated from contracts/ by: finny dbt-sources. Don't edit it by hand.
+version: 2
+sources:
+- name: lake
+  schema: lake
+  description: Clean records, copied from the lake by finny publish.
+  tables:
+  - name: price_change
+    description: Every change to a product's shelf price at a retailer, including the start and end of promotions.
+    columns:
+    - name: event_id
+      description: Unique per event. Used to remove duplicates.
+      data_tests:
+      - unique
+      - not_null
+    - name: event_time
+      description: When the new price took effect, in UTC.
+    - name: product_id
+      description: Product whose price changed.
+    - name: retailer_id
+      description: Retailer where the price changed.
+    - name: new_price
+      description: Shelf price in USD from event_time onwards.
+    - name: on_promotion
+      description: Whether the new price is a promotion.
+    - name: currency
+      description: Always USD.
+  - name: product_list
+    description: A full list of products, delivered as one file per day. Changes between files give the product history.
+    columns:
+    - name: file_date
+      description: Day the file describes.
+    - name: product_id
+      description: Stable product code.
+    - name: product_name
+      description: Name on the shelf.
+    - name: brand
+      description: Brand name.
+    - name: owner
+      description: Company that owns the brand.
+    - name: category
+      description: Category the product is reported under on this day.
+    - name: pack_size_ml
+      description: Pack size in millilitres.
+    - name: launch_date
+      description: First day on sale.
+  - name: product_review
+    description: Customer reviews with a star rating and written text.
+    columns:
+    - name: review_id
+      description: Unique per review. Used to remove duplicates.
+      data_tests:
+      - unique
+      - not_null
+    - name: event_time
+      description: When the review was posted, in UTC.
+    - name: product_id
+      description: Product reviewed. Matches product_list, which may arrive later.
+    - name: retailer_id
+      description: Retailer where the review was posted.
+    - name: reviewer_id
+      description: Random ID. Never a name, email address or account number.
+    - name: rating
+      description: Stars from 1 (worst) to 5 (best).
+    - name: review_text
+      description: What the customer wrote.
+    - name: verified_purchase
+      description: Whether the retailer confirmed the purchase.
+  - name: sales_line
+    description: One row per product on a receipt, for sales and returns from every retailer in the market.
+    columns:
+    - name: event_id
+      description: Unique per event. Used to remove duplicates.
+      data_tests:
+      - unique
+      - not_null
+    - name: event_time
+      description: When the sale or return happened, in UTC.
+    - name: receipt_id
+      description: Groups the products bought together.
+    - name: store_id
+      description: Store where it happened. Matches store_list.
+    - name: product_id
+      description: Product sold. Matches product_list, which may arrive later.
+    - name: line_type
+      description: Whether the line is a sale or a return.
+    - name: quantity
+      description: Units sold or returned. Always positive; line_type gives the direction.
+    - name: unit_price
+      description: Price paid per unit in USD, after any promotion.
+    - name: on_promotion
+      description: Whether the product was on promotion at this retailer.
+    - name: currency
+      description: Always USD.
+  - name: store_list
+    description: The stores covered by the market, with their retailer and region.
+    columns:
+    - name: store_id
+      description: Stable store code.
+      data_tests:
+      - unique
+      - not_null
+    - name: retailer_id
+      description: Retailer that runs the store.
+    - name: retailer_name
+      description: Retailer name.
+    - name: region
+      description: US region of the store.
+  - name: day_load
+    description: One row per source and day that was copied. load_id rises each time a day is copied.

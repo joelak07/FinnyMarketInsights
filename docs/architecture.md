@@ -20,7 +20,7 @@ The scorecard shows each measure separately. A single “best brand” score wou
 
 ## Architecture
 
-Live events and daily files meet in one raw layer, and both go through the same contract check.
+Live events and daily files go through the same contract check and end up in the same clean tables. Live events are first saved in the raw layer. Files are not copied there, because the landing folder already keeps them exactly as received.
 
 ```mermaid
 flowchart TB
@@ -40,7 +40,7 @@ flowchart TB
     raw -->|fail| quarantine
   end
   kafka --> raw
-  airflow --> raw
+  airflow -->|same checks| clean
   subgraph postgres["Postgres, built and tested by dbt"]
     marts["Star schema and answer tables"]
     vectors["Review search index, pgvector"]
@@ -176,6 +176,7 @@ Every day must satisfy one check: raw records = clean records + duplicates + qua
 | Spark stops mid-batch | It resumes from its checkpoint. Raw writes carry a batch number, so Delta Lake skips a repeated batch |
 | A sale arrives days late | It is filed under the day it happened, and Airflow rebuilds that day |
 | One past day must be redone | Airflow deletes and rebuilds that day in a single transaction, so running it twice gives the same result |
+| A product list is corrected later | dbt finds the days whose sales now match a different product row, and rebuilds those days |
 | Product details change | History is built from the dated product files, so any past day can be rebuilt |
 
 Two details are easy to get wrong:
@@ -199,7 +200,7 @@ The platform runs in three modes, one at a time, and the largest is planned at a
 | Ollama, running on Windows | – | – | 2.5 |
 | **Total** | **6.5** | **8.2** | **5.0** |
 
-These are planning limits, not measurements, and each build phase will test them. Airflow is the tightest: its standard Docker setup asks for at least 4 GB, so this design uses the lighter LocalExecutor without Celery or Redis.
+These are planning limits, not measurements, and each build phase will test them. Airflow is the tightest: its standard Docker setup asks for at least 4 GB, so this design uses the lighter LocalExecutor without Celery or Redis. Airflow, Spark and dbt share one container with a 5 GB limit, and used 3.4 GB at most in tests. A container per task would need access to Docker itself, which means control of the whole PC.
 
 The internet is needed once, to download the Docker images and models. After that, everything works offline.
 

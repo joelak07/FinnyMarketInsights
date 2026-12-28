@@ -40,6 +40,15 @@ def _parser() -> argparse.ArgumentParser:
         help="for demos: die in the middle of the first batch, just after writing this table",
     )
 
+    for name, text in (
+        ("load", "load new and changed files from the landing folder into the lake"),
+        ("publish", "copy new and changed days from the lake to Postgres"),
+    ):
+        batch = commands.add_parser(name, help=text)
+        batch.add_argument("--from", dest="start", type=_optional_date, help="also redo from here")
+        batch.add_argument("--to", dest="end", type=_optional_date, help="up to and including here")
+
+    commands.add_parser("dbt-sources", help="write dbt/models/sources.yml from the contracts")
     commands.add_parser("check", help="check that the lake lost and duplicated nothing")
 
     fault = commands.add_parser("inject", help="cause a problem on purpose")
@@ -50,6 +59,11 @@ def _parser() -> argparse.ArgumentParser:
     fault.add_argument("--days-late", type=int, default=3)
     fault.add_argument("--retailer", choices=list(RETAILERS), default="R03")
     return parser
+
+
+def _optional_date(text: str) -> date | None:
+    """Airflow passes an empty text when no date was chosen."""
+    return date.fromisoformat(text) if text else None
 
 
 def main() -> None:
@@ -71,16 +85,33 @@ def _run(args: argparse.Namespace) -> int:
         publisher = kafka.Publisher(contracts.load_all())
         live.run(Market(args.seed), args.data, publisher, args.speed, args.days)
         return 0
-    if args.command in ("stream", "check"):
-        # Imported here because only the Spark image has PySpark.
-        from finny import lake, stream
-
-        spark = lake.session()
-        if args.command == "check":
-            return lake.report(spark, contracts.load_all())
-        stream.run(spark, contracts.load_all(), args.once, args.crash_after)
+    if args.command == "dbt-sources":
+        text = contracts.dbt_sources(contracts.load_all())
+        Path("dbt/models/sources.yml").write_text(text, encoding="utf-8", newline="\n")
         return 0
+    if args.command in ("stream", "check", "load", "publish"):
+        return _spark(args)
     return _inject(args)
+
+
+def _spark(args: argparse.Namespace) -> int:
+    # Imported here because only the Spark image has PySpark.
+    from finny import files, lake, stream, warehouse
+
+    loaded = contracts.load_all()
+    if args.command in ("load", "publish") and bool(args.start) != bool(args.end):
+        print("Give both --from and --to, or neither.", file=sys.stderr)
+        return 2
+    spark = lake.session()
+    if args.command == "check":
+        return lake.report(spark, loaded)
+    if args.command == "stream":
+        stream.run(spark, loaded, args.once, args.crash_after)
+    elif args.command == "load":
+        files.load(spark, loaded, args.data / "landing", start=args.start, end=args.end)
+    else:
+        warehouse.publish(spark, loaded, args.start, args.end)
+    return 0
 
 
 def _history(args: argparse.Namespace) -> int:

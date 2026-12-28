@@ -94,6 +94,77 @@ services:
     environment: {FINNY_SPARK_MEMORY: 1g}
     volumes: ["lake:/lake:ro"]
 
+  postgres:
+    image: postgres:17
+    profiles: [batch]
+    mem_limit: 1536m
+    shm_size: 256m
+    ports: ["127.0.0.1:5433:5432"]
+    environment:
+      # Only this PC can reach the port, and the data is simulated.
+      POSTGRES_USER: finny
+      POSTGRES_PASSWORD: finny
+      POSTGRES_DB: finny
+    command: ["-c", "shared_buffers=256MB", "-c", "work_mem=48MB", "-c", "maintenance_work_mem=128MB", "-c", "max_wal_size=2GB"]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/airflow.sql:/docker-entrypoint-initdb.d/airflow.sql:ro
+    healthcheck:
+      test: pg_isready -U finny -h 127.0.0.1
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Airflow, Spark and dbt together. Stop the streaming containers first: docker compose stop
+  airflow:
+    build: {context: ., target: airflow}
+    image: finny-airflow:local
+    command: standalone
+    profiles: [batch]
+    # Up to 2.5 GB for Airflow and 2.5 GB for a Spark job.
+    mem_limit: 5g
+    # The lake's files belong to root, because the Spark container writes them as root.
+    user: "0:0"
+    depends_on:
+      postgres: {condition: service_healthy}
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      FINNY_POSTGRES: postgresql://finny:finny@postgres:5432/finny
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://finny:finny@postgres:5432/airflow
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__PARALLELISM: "2"
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      # Everyone who can open the page is an administrator. The port is only open to this PC.
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+      AIRFLOW__API__WORKERS: "1"
+      AIRFLOW__DAG_PROCESSOR__PARSING_PROCESSES: "1"
+    # Only the landing folder is mounted, so no report can read the answer key.
+    volumes: ["./data/landing:/data/landing:ro", "lake:/lake"]
+    healthcheck:
+      test: curl -fs http://127.0.0.1:8080/api/v2/monitor/health
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # The same steps by hand: docker compose run --rm batch load, then publish
+  batch:
+    image: finny-spark:local
+    profiles: [tools]
+    mem_limit: 2560m
+    environment: {FINNY_POSTGRES: "postgresql://finny:finny@postgres:5432/finny"}
+    volumes: ["./data/landing:/data/landing:ro", "lake:/lake"]
+
+  # And the last step: docker compose run --rm dbt build
+  dbt:
+    image: finny-spark:local
+    entrypoint: ["python", "-m", "dbt.cli.main"]
+    working_dir: /app/dbt
+    profiles: [tools]
+    mem_limit: 1g
+    environment: {FINNY_POSTGRES_HOST: postgres, FINNY_POSTGRES_PORT: "5432"}
+    volumes: ["./dbt:/app/dbt"]
+
   # The Spark tests run here because Spark needs extra files to run on Windows.
   spark-test:
     image: finny-spark:local
@@ -116,3 +187,4 @@ services:
 volumes:
   kafka-data:
   lake:
+  postgres-data:

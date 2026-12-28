@@ -77,7 +77,7 @@ def crash_after(step):
 
 def totals(spark, tables):
     days, problems = lake.balance(spark, tables)
-    assert problems == []
+    assert problems + lake.repeated_keys(spark, tables) == []
     names = ("raw", "clean", "duplicates", "quarantine")
     return tuple(sum(day[name] for day in days) for name in names)
 

@@ -19,18 +19,28 @@ dependencies = [
 finny = "finny.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.8"]
-# Only used inside the Spark container. Delta Lake 4.5.0 accepts PySpark 4.1.0 to 4.3.0.
-spark = ["delta-spark==4.5.0", "pyspark==4.3.0", "pytest>=8"]
+dev = ["psycopg[binary]>=3.2", "pytest>=8", "ruff>=0.8"]
+# Only used inside the containers. Delta Lake 4.5.0 accepts PySpark 4.1.0 to 4.3.0.
+spark = [
+  "dbt-core==1.12.8",
+  "dbt-postgres==1.11.0",
+  "delta-spark==4.5.0",
+  "psycopg[binary]>=3.2",
+  "pyspark==4.3.0",
+  "pytest>=8",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/finny"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Plain pytest runs only the tests that need no containers.
+addopts = "-m 'not kafka and not spark and not lake and not reports'"
 markers = [
   "kafka: needs the running Kafka and schema registry containers",
   "spark: runs in the Spark container, see spark-test in docker-compose.yml",
+  "reports: compares the finished reports in Postgres with the answer key",
   "lake: compares the real lake with the answer key, also in the Spark container",
 ]
 

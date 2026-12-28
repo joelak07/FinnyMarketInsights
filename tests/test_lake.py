@@ -33,8 +33,9 @@ def spark():
 def test_nothing_is_lost_or_counted_twice(spark, loaded):
     for contract in loaded.values():
         if contract.is_topic:
-            _, problems = lake.balance(spark, lake.Tables(contract))
-            assert problems == []
+            tables = lake.Tables(contract)
+            _, problems = lake.balance(spark, tables)
+            assert problems + lake.repeated_keys(spark, tables) == []
 
 
 def test_clean_sales_match_the_answer_key(spark, loaded):

@@ -1,0 +1,75 @@
+version: 2
+
+models:
+  - name: report_day
+    description: One row. The last finished simulated day, which every report uses as today.
+    columns:
+      - name: report_date
+        data_tests: [not_null, unique]
+  - name: dim_date
+    description: One row per calendar day.
+    columns:
+      - name: date_day
+        data_tests: [not_null, unique]
+  - name: dim_store
+    description: One row per store, with its retailer and region.
+    columns:
+      - name: store_id
+        data_tests: [not_null, unique]
+  - name: dim_product
+    description: One row per product and period in which its details were unchanged.
+    columns:
+      - name: product_key
+        data_tests: [not_null, unique]
+  - name: dim_price
+    description: One row per product, retailer and period in which the price was unchanged.
+    columns:
+      - name: price_key
+        data_tests: [not_null, unique]
+  - name: fct_sales
+    description: One row per product on a receipt, including returns.
+    columns:
+      - name: event_id
+        data_tests: [not_null, unique]
+      - name: product_key
+        description: The product as it was on the day of the sale, or 'unknown'.
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('dim_product'), field: product_key}}
+      - name: retailer_id
+        data_tests: [not_null]
+      - name: revenue
+        description: USD after promotions. Negative for a return.
+        data_tests: [not_null]
+  - name: fct_reviews
+    description: One row per review, with its rating and the themes it mentions.
+    columns:
+      - name: review_id
+        data_tests: [not_null, unique]
+      - name: product_key
+        data_tests:
+          - relationships: {arguments: {to: ref('dim_product'), field: product_key}}
+  - name: agg_sales_daily
+    description: Sales per day, product and retailer.
+  - name: sales_by_day
+    description: Daily sales with today's product details, up to the report date.
+  - name: mart_product_yoy
+    description: Which products sold better this year than last?
+    columns:
+      - name: product_id
+        data_tests: [not_null, unique]
+  - name: mart_brand_share
+    description: Which brands are losing market share?
+    columns:
+      - name: period_type
+        data_tests:
+          - accepted_values: {arguments: {values: [month, year to date]}}
+  - name: mart_brand_scorecard
+    description: Which brands are doing better overall?
+    columns:
+      - name: brand
+        data_tests: [not_null, unique]
+  - name: mart_price_impact
+    description: Did a price change help or hurt?
+  - name: mart_review_themes
+    description: What do customers praise or complain about?

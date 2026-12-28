@@ -1,8 +1,11 @@
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from fastavro import parse_schema
+
+from finny import contracts
 
 GOOD = {
     "event_id": "a1",
@@ -67,3 +70,9 @@ def test_every_simulated_record_meets_its_contract(market, loaded):
         for name, table in tables.items():
             assert table.num_rows > 0
             assert [v for r in table.to_pylist() for v in loaded[name].violations(r)] == []
+
+
+def test_dbt_sources_are_up_to_date(loaded):
+    """If this fails, run: uv run finny dbt-sources"""
+    path = Path(__file__).parent.parent / "dbt" / "models" / "sources.yml"
+    assert path.read_text(encoding="utf-8") == contracts.dbt_sources(loaded)

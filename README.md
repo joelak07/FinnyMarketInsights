@@ -4,8 +4,9 @@ FinnyMarketInsights shows a Consumer Market Insights analyst which products, bra
 are winning in a market, and why. It processes live sales and customer reviews from a simulated
 US personal care market, runs offline on one PC, and uses only free tools.
 
-Phases 1 and 2 are in place: the market generator, data contracts, Kafka, a schema registry, and
-a Spark job that sorts every message into Delta Lake tables. The
+Phases 1 to 3 are in place: the market generator, data contracts, Kafka, a schema registry, a
+Spark job that sorts every message into Delta Lake tables, and an Airflow pipeline that turns
+them into the analyst's answer tables with dbt. The
 [design](docs/architecture.md) covers the full platform, including the parts not built yet.
 
 ## Run it
@@ -78,13 +79,41 @@ Spark repeats the unfinished batch, and the check still balances. `--crash-after
 `raw`, `duplicates` and `quarantine`. The crash needs new messages to work on, so let the
 generator run for a while first.
 
+## Build the reports
+
+Streaming and reporting take turns, so that both fit in memory. Stop the stream, then start
+Airflow, which needs about 7 GB for its containers:
+
+```
+docker compose stop
+docker compose --profile batch build
+docker compose up -d airflow
+```
+
+Open http://127.0.0.1:8080 to watch the `market_reports` pipeline. It starts by itself the first
+time, and loads the 21 months of history. Later runs only copy the days that changed:
+
+1. `load_files` loads new and changed files into the lake, with the same contract checks.
+2. `check_balance` stops the run if any record was lost or counted twice.
+3. `copy_to_postgres` copies the days whose sales changed.
+4. `build_and_test_reports` rebuilds those days with dbt and tests the result.
+
+To redo a past day, trigger the pipeline with the dates in `rebuild_from` and `rebuild_to`. The
+answer tables are in Postgres, in the `marts` schema:
+
+```
+docker compose exec postgres psql -U finny -c "select brand, market_share, share_change_points, revenue_growth, rating from marts.mart_brand_scorecard order by share_change_points"
+```
+
+To go back to streaming, run `docker compose --profile batch stop` and then `docker compose up -d`.
+
 ## Develop
 
 Install [uv](https://docs.astral.sh/uv/), then:
 
 ```
 uv sync
-uv run pytest -m "not kafka"
+uv run pytest
 docker compose up -d --wait kafka schema-registry
 uv run pytest -m kafka
 ```
@@ -97,4 +126,10 @@ generator and give Spark a minute to catch up.
 docker compose build spark
 docker compose run --rm spark-test -m spark
 docker compose run --rm spark-test -m lake
+```
+
+To check the finished reports against the answer key, including the five planted events:
+
+```
+uv run pytest -m reports
 ```

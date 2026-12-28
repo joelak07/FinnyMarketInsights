@@ -1,0 +1,7 @@
+theme,pattern
+scent,\y(smell|smells|scent)\y
+texture,\y(texture|greasy|sticky|silky|thick)\y
+results,\y(really works|does exactly|did nothing|no difference)\y
+value,\y(value|worth|expensive|price)\y
+packaging,\y(pump|bottle|cap|leaked|leaks)\y
+skin feel,\y(skin|irritation|rash|itchy)\y

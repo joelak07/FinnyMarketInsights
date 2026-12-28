@@ -2,7 +2,7 @@
 
 The YAML files in contracts/ are the only place a field or rule is defined. This
 module turns them into Avro schemas for Kafka, Arrow schemas for files, row-level
-checks, and the columns and checks that Spark uses.
+checks, and the columns and checks that Spark, Postgres and dbt use.
 """
 
 from __future__ import annotations
@@ -92,6 +92,16 @@ class Contract:
             for f in self.fields
         )
 
+    @property
+    def spark_key_columns(self) -> str:
+        return ", ".join(
+            f"{f['name']} {_spark_type(f)}" for f in self.fields if f["name"] in self.key
+        )
+
+    @property
+    def postgres_columns(self) -> dict[str, str]:
+        return {f["name"]: _postgres_type(f) for f in self.fields}
+
     def spark_violations(self, record: str) -> str:
         """The same checks as violations(), as Spark SQL that returns an array of reasons.
 
@@ -154,6 +164,19 @@ def _spark_type(field: dict[str, Any]) -> str:
         "boolean": "BOOLEAN",
         "timestamp": "TIMESTAMP",
         "date": "DATE",
+    }[kind]
+
+
+def _postgres_type(field: dict[str, Any]) -> str:
+    kind = field["logicalType"]
+    if kind == "number":
+        return "numeric({},{})".format(*_decimal_args(field))
+    return {
+        "string": "text",
+        "integer": "bigint",
+        "boolean": "boolean",
+        "timestamp": "timestamptz",
+        "date": "date",
     }[kind]
 
 
@@ -241,3 +264,28 @@ def load(name: str) -> Contract:
 
 def load_all() -> dict[str, Contract]:
     return {path.stem: load(path.stem) for path in sorted(CONTRACT_DIR.glob("*.yaml"))}
+
+
+def dbt_sources(loaded: dict[str, Contract]) -> str:
+    """The dbt file that describes the source tables, with descriptions and key tests."""
+    tables = []
+    for contract in loaded.values():
+        columns = []
+        for field in contract.fields:
+            column = {"name": field["name"], "description": field.get("description", "")}
+            if contract.key == [field["name"]]:
+                column["data_tests"] = ["unique", "not_null"]
+            columns.append(column)
+        purpose = contract.spec.get("description", {}).get("purpose", "")
+        tables.append({"name": contract.name, "description": purpose, "columns": columns})
+    # Written by finny publish, so it has no contract.
+    about = "One row per source and day that was copied. load_id rises each time a day is copied."
+    tables.append({"name": "day_load", "description": about})
+    source = {
+        "name": "lake",
+        "schema": "lake",
+        "description": "Clean records, copied from the lake by finny publish.",
+        "tables": tables,
+    }
+    text = yaml.safe_dump({"version": 2, "sources": [source]}, sort_keys=False, width=1000)
+    return "# Generated from contracts/ by: finny dbt-sources. Don't edit it by hand.\n" + text
