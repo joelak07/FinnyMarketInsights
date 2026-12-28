@@ -5,7 +5,9 @@ Run it with: docker compose up -d dashboard, then open http://127.0.0.1:8501
 
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
+from decimal import Decimal
 
 import altair as alt
 import charts
@@ -13,6 +15,8 @@ import pandas as pd
 import psycopg
 import reports
 import streamlit as st
+
+from finny.assistant import answer
 
 EVERY_CATEGORY = "All categories"
 EVERY_PRODUCT = "All products"
@@ -350,6 +354,196 @@ def reviews_page() -> None:
         )
 
 
+SUGGESTIONS = [
+    "Which sunscreen brands gained share this year?",
+    "What do people dislike about Corvane shampoo?",
+    "How much market share did Avelisse lose, and what do its customers complain about?",
+    "What is Oakhollow's rating, and what do its fans say?",
+]
+CHAT_STYLE = """<style>
+[data-testid="stMainBlockContainer"], [data-testid="stBottomBlockContainer"] {
+    max-width: 48rem; padding-left: 1rem; padding-right: 1rem;
+}
+[data-testid="stBottomBlockContainer"] { padding-bottom: 1.5rem; }
+[data-testid="stChatInput"], [data-testid="stChatInput"] > div { border-radius: 1.8rem; }
+[data-testid="stChatInput"] > div, [data-testid="stChatInput"] > div:focus-within {
+    border-color: color-mix(in srgb, currentColor 25%, transparent) !important;
+}
+[class*="st-key-asked"] {
+    width: fit-content; max-width: 80%; margin: 1rem 0 0.5rem auto; padding: 0.6rem 1.1rem;
+    border-radius: 1.4rem; background: color-mix(in srgb, currentColor 9%, transparent);
+}
+[class*="st-key-asked"] p, [class*="st-key-asked"] [data-testid="stMarkdownContainer"] {
+    margin: 0;
+}
+[class*="st-key-answered"] [data-testid="stExpander"] details { border: none; }
+[class*="st-key-answered"] [data-testid="stExpander"] summary {
+    width: fit-content; padding-left: 0; background: none; opacity: 0.75;
+}
+.st-key-welcome { padding-top: 14vh; }
+.st-key-welcome h2, .st-key-welcome [data-testid="stCaptionContainer"] p {
+    text-align: center; width: 100%;
+}
+.st-key-welcome button { border-radius: 1.4rem; }
+</style>"""
+
+
+def ask_page() -> None:
+    st.html(CHAT_STYLE)
+    chat = st.session_state.setdefault("chat", [])
+    if chat:
+        st.sidebar.button("New chat", icon=":material/edit_square:", on_click=chat.clear)
+    typed = st.chat_input("Ask about brands, products, prices or reviews", max_chars=300)
+    question = (typed or st.session_state.pop("suggested", "") or "").strip()
+    if not chat and not question:
+        welcome()
+        return
+    for number, turn in enumerate(chat):
+        show_turn(number, turn)
+    if question:
+        bubble(len(chat), question)
+        with st.spinner("Thinking"):
+            chat.append(respond(question, chat))
+        # Draw everything again, so that the new answer gets its place in the conversation.
+        st.rerun()
+    if any(turn.get("reply") and not turn["reply"].message for turn in chat):
+        st.caption("It makes mistakes. Open the query or the reviews to check an answer.")
+
+
+def welcome() -> None:
+    def suggest(text: str) -> None:
+        st.session_state.suggested = text
+
+    with st.container(key="welcome", horizontal_alignment="center"):
+        st.header("What would you like to know?", anchor=False)
+        for text in SUGGESTIONS:
+            st.button(text, on_click=suggest, args=(text,))
+        st.caption(
+            "A small AI model on this PC answers. It got 21 of 30 test questions right, so check "
+            "what matters."
+        )
+
+
+def respond(question: str, chat: list[dict]) -> dict:
+    turn = {"question": question}
+    try:
+        names, _, _ = answer.load()
+        earlier = next(
+            (t["meant"] for t in reversed(chat) if t.get("reply") and t["reply"].parts), None
+        )
+        turn["meant"] = answer.follow_up(question, earlier, names)
+        turn["reply"] = answer.answer(turn["meant"])
+    except OSError:
+        turn["error"] = (
+            "The assistant is not running. Start it with: "
+            "`docker compose up -d dashboard review-index`"
+        )
+    except psycopg.errors.UndefinedTable:
+        turn["error"] = (
+            "The reports or the review index are missing. Run the market_reports pipeline, then "
+            "`docker compose up review-index`"
+        )
+    return turn
+
+
+def bubble(number: int, question: str) -> None:
+    with st.container(key=f"asked{number}"):
+        st.markdown(plain(question))
+
+
+def show_turn(number: int, turn: dict) -> None:
+    bubble(number, turn["question"])
+    with st.container(key=f"answered{number}"):
+        if "error" in turn:
+            st.error(turn["error"])
+            return
+        if turn["meant"] != turn["question"]:
+            st.caption(f"Understood as: {plain(turn['meant'])}")
+        reply = turn["reply"]
+        if reply.message:
+            st.markdown(plain(reply.message))
+        if reply.figures:
+            show_figures(reply.figures)
+        if reply.found:
+            show_reviews(reply)
+
+
+def show_figures(figures) -> None:
+    if figures.error:
+        st.write("I couldn't write a working query for that. Try other words, or use the pages.")
+    elif not figures.rows:
+        st.write("I found nothing for that.")
+    else:
+        frame = pd.DataFrame(figures.rows, columns=figures.columns)
+        for name in frame.columns:
+            if frame[name].map(lambda value: isinstance(value, Decimal)).any():
+                frame[name] = frame[name].astype(float)
+        if len(frame) == 1 and len(frame.columns) <= 4:
+            for column, name in zip(st.columns(len(frame.columns)), frame.columns, strict=True):
+                column.metric(heading(name)[0], shown(name, frame[name].iloc[0]))
+        else:
+            table(frame, list(frame.columns))
+    with st.expander("How I got this", icon=":material/database:"):
+        st.code(figures.query, language="sql", wrap_lines=True)
+
+
+def show_reviews(reply) -> None:
+    found, wanted = reply.found, reply.filter
+    stars = {"low": " with 1 or 2 stars", "high": " with 4 or 5 stars", "any": ""}[wanted.stars]
+    about = " ".join(filter(None, [wanted.brand, wanted.category])) or "all products"
+    if not found.reviews:
+        st.write(f"There are no reviews of {about}{stars} this year.")
+        return
+    if reply.summary:
+        st.markdown(plain(reply.summary))
+    else:
+        st.write("I couldn't sum these up reliably, but here are the closest reviews.")
+    themes = ", ".join(f"{theme} ({count:,})" for theme, count in found.themes[:3])
+    st.markdown(
+        f"Mentioned most in the {found.total:,} reviews of {about}{stars} "
+        f"since {day(found.since)}: {themes}."
+    )
+    title = f"The {len(found.reviews)} closest reviews"
+    with st.expander(title, icon=":material/reviews:", expanded=not reply.summary):
+        for number, review in enumerate(found.reviews, 1):
+            rating = "★" * review["rating"] + "☆" * (5 - review["rating"])
+            st.markdown(f"\\[{number}\\] {rating} {plain(review['review_text'])}")
+            more = review["same"] - 1
+            others = f", and {more:,} more in the same words" if more else ""
+            st.caption(
+                f"{review['product_name']}, {day(review['event_date'])}, "
+                f"review {review['review_id'][:8]}{others}"
+            )
+
+
+def heading(name: str) -> tuple[str, str | None]:
+    """A column's title and number format. The model may invent a name of its own."""
+    return _COLUMNS.get(name, (name.replace("_", " ").capitalize(), None))
+
+
+def shown(name: str, value) -> str:
+    """One value as text, in the same format as in a table."""
+    number = heading(name)[1]
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return "None"
+    if isinstance(value, date):
+        return day(value)
+    if isinstance(value, str) or isinstance(value, bool):
+        return str(value)
+    if number == "percent":
+        return f"{value:.1%}"
+    if number == "dollar":
+        return f"${value:,.2f}"
+    if number and number.startswith("%"):
+        return number % value
+    return f"{value:,.2f}".rstrip("0").rstrip(".") if isinstance(value, float) else f"{value:,}"
+
+
+def plain(text: str) -> str:
+    """Show the text as it is, not as formatting, links or formulas."""
+    return re.sub(r"([\\`*_{}\[\]()#+!$|<>~:])", r"\\\1", text)
+
+
 _COLUMNS = {
     "product_name": ("Product", None),
     "product_id": ("Product ID", None),
@@ -395,7 +589,7 @@ def table(frame: pd.DataFrame, columns: list[str]) -> None:
     # Show short tables whole. Longer ones scroll.
     height = 35 * (min(len(frame), 15) + 1) + 3
     for name in columns:
-        label, number = _COLUMNS[name]
+        label, number = heading(name)
         if number:
             config[name] = st.column_config.NumberColumn(label, format=number)
         else:
@@ -411,6 +605,7 @@ PAGES = {
     "Brand scorecard": (scorecard_page, "scorecard"),
     "Price changes": (price_page, "prices"),
     "Reviews": (reviews_page, "reviews"),
+    "Ask a question": (ask_page, "ask"),
 }
 
 

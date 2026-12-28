@@ -13,8 +13,6 @@ pytest.importorskip("streamlit")
 
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-pytestmark = pytest.mark.reports
-
 FOLDER = Path(__file__).parent.parent / "dashboard"
 sys.path.insert(0, str(FOLDER))
 
@@ -33,6 +31,7 @@ def open_page(title: str) -> AppTest:
     return page
 
 
+@pytest.mark.reports
 def test_the_app_starts_and_shows_how_current_it_is():
     page = AppTest.from_file(FOLDER / "app.py", default_timeout=60).run()
     assert not page.exception
@@ -40,6 +39,7 @@ def test_the_app_starts_and_shows_how_current_it_is():
     assert "Complete up to" in page.sidebar.caption[0].value
 
 
+@pytest.mark.reports
 @pytest.mark.parametrize(
     "title", ["Products", "Market share", "Brand scorecard", "Price changes", "Reviews"]
 )
@@ -54,6 +54,7 @@ def test_every_choice_on_a_page_works(title):
         page = open_page(title)
 
 
+@pytest.mark.reports
 def test_the_price_page_finds_the_planted_price_rise():
     planted = json.loads(Path("data/answer_key/history.json").read_text("utf-8"))["planted_events"]
     page = open_page("Price changes")
@@ -62,6 +63,7 @@ def test_the_price_page_finds_the_planted_price_rise():
     assert "hurt Avelisse's revenue" in page.subheader[0].value
 
 
+@pytest.mark.reports
 def test_the_reviews_page_shows_the_scent_complaints_first():
     planted = json.loads(Path("data/answer_key/history.json").read_text("utf-8"))["planted_events"]
     page = open_page("Reviews")
@@ -77,3 +79,29 @@ def dashboard_products():
     import reports
 
     return reports.products()
+
+
+@pytest.mark.reports
+def test_the_question_page_says_when_the_models_are_off(monkeypatch):
+    from finny.assistant import ollama
+
+    monkeypatch.setattr(ollama, "URL", "http://127.0.0.1:9")
+    page = open_page("Ask a question")
+    page.chat_input[0].set_value("Which brand is the cheapest?").run()
+    assert not page.exception
+    assert "not running" in page.error[0].value
+
+
+@pytest.mark.assistant
+def test_a_conversation_on_the_page():
+    page = open_page("Ask a question")
+    page.button[2].click().run()
+    assert not page.exception
+    assert [box.label for box in page.expander] == ["How I got this", "The 6 closest reviews"]
+    assert "SELECT" in page.code[0].value
+    page.chat_input[0].set_value("What about Tindrel?").run()
+    assert not page.exception
+    assert len(page.code) == 2  # The first answer is still there.
+    assert "'Tindrel'" in page.code[1].value
+    page.sidebar.button[0].click().run()
+    assert not page.code

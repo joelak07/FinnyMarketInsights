@@ -1,0 +1,74 @@
+# Example questions. A new question is treated like the ones that mean nearly the same.
+# None of these is in the exam (assistant/questions.yml).
+figures:
+  mart_brand_scorecard:
+    - {ask: "Which brand grew the fastest?", sql: "SELECT brand, revenue_growth FROM mart_brand_scorecard ORDER BY revenue_growth DESC LIMIT 1"}
+    - {ask: "Which brands have a rating above 4.1?", sql: "SELECT brand, rating FROM mart_brand_scorecard WHERE rating > 4.1 ORDER BY rating DESC"}
+    - {ask: "What is Tindrel's price level?", sql: "SELECT price_index FROM mart_brand_scorecard WHERE brand = 'Tindrel'"}
+    - {ask: "How many reviews did each company get?", sql: "SELECT owner, sum(reviews) AS reviews FROM mart_brand_scorecard GROUP BY owner ORDER BY reviews DESC"}
+    - {ask: "Which brand's rating improved the most?", sql: "SELECT brand, rating - rating_last_year AS improvement FROM mart_brand_scorecard ORDER BY improvement DESC LIMIT 1"}
+    - {ask: "What is Morrowfen's average rating?", sql: "SELECT rating FROM mart_brand_scorecard WHERE brand = 'Morrowfen'"}
+    - {ask: "How much of the whole market does Elmsworth have?", sql: "SELECT market_share FROM mart_brand_scorecard WHERE brand = 'Elmsworth'"}
+    - {ask: "Which brands had fewer returns than last year?", sql: "SELECT brand, return_rate, return_rate_last_year FROM mart_brand_scorecard WHERE return_rate < return_rate_last_year ORDER BY brand"}
+    - {ask: "Which brand is the cheapest?", sql: "SELECT brand, price_index FROM mart_brand_scorecard ORDER BY price_index LIMIT 1"}
+    - {ask: "How much did Oakhollow sell last year?", sql: "SELECT revenue_last_year FROM mart_brand_scorecard WHERE brand = 'Oakhollow'"}
+    - {ask: "What was the total revenue of all brands last year?", sql: "SELECT sum(revenue_last_year) AS revenue FROM mart_brand_scorecard"}
+    - {ask: "Compare Tindrel's return rate with last year.", sql: "SELECT return_rate, return_rate_last_year FROM mart_brand_scorecard WHERE brand = 'Tindrel'"}
+    - {ask: "Which brand's market share fell the most?", sql: "SELECT brand, share_change_points FROM mart_brand_scorecard ORDER BY share_change_points LIMIT 1"}
+    - {ask: "Which brands are gaining or losing share of the whole market?", sql: "SELECT brand, share_change_points FROM mart_brand_scorecard ORDER BY share_change_points DESC"}
+    - {ask: "Which company sold the least?", sql: "SELECT owner, sum(revenue) AS revenue FROM mart_brand_scorecard GROUP BY owner ORDER BY revenue LIMIT 1"}
+  mart_brand_share:
+    - {ask: "What were the units of each category last year?", sql: "SELECT category, sum(units_last_year) AS units FROM mart_brand_share WHERE period_type = 'year to date' GROUP BY category ORDER BY units DESC"}
+    - {ask: "Which brands are losing share in body wash?", sql: "SELECT brand, share_change_points FROM mart_brand_share WHERE period_type = 'year to date' AND category = 'Body wash' AND share_change_points < 0 ORDER BY share_change_points"}
+    - {ask: "Which brand is the biggest in sunscreen?", sql: "SELECT brand, revenue FROM mart_brand_share WHERE period_type = 'year to date' AND category = 'Sunscreen' ORDER BY revenue DESC LIMIT 1"}
+    - {ask: "Which sunscreen brands gained share this year?", sql: "SELECT brand, share_change_points FROM mart_brand_share WHERE period_type = 'year to date' AND category = 'Sunscreen' AND share_change_points > 0 ORDER BY share_change_points DESC"}
+    - {ask: "What was Elmsworth's share of body wash in March 2026?", sql: "SELECT revenue_share FROM mart_brand_share WHERE period_type = 'month' AND period_start = '2026-03-01' AND category = 'Body wash' AND brand = 'Elmsworth'"}
+    - {ask: "How many units of body wash were sold in each month of 2026?", sql: "SELECT period_start, sum(units) AS units FROM mart_brand_share WHERE period_type = 'month' AND category = 'Body wash' AND period_start >= '2026-01-01' GROUP BY period_start ORDER BY period_start"}
+    - {ask: "Which category sold the most units last year?", sql: "SELECT category, sum(units_last_year) AS units FROM mart_brand_share WHERE period_type = 'year to date' GROUP BY category ORDER BY units DESC LIMIT 1"}
+    - {ask: "How did Halcyra's sunscreen revenue develop by month?", sql: "SELECT period_start, revenue FROM mart_brand_share WHERE period_type = 'month' AND category = 'Sunscreen' AND brand = 'Halcyra' ORDER BY period_start"}
+  mart_product_yoy:
+    - {ask: "Which two Morrowfen products sold the most units?", sql: "SELECT product_name, units FROM mart_product_yoy WHERE brand = 'Morrowfen' ORDER BY units DESC LIMIT 2"}
+    - {ask: "Which sunscreen grew the most in units, in percent?", sql: "SELECT product_name, units_growth FROM mart_product_yoy WHERE category = 'Sunscreen' AND units_growth IS NOT NULL ORDER BY units_growth DESC LIMIT 1"}
+    - {ask: "How many products grew by more than 20%?", sql: "SELECT count(*) AS products FROM mart_product_yoy WHERE revenue_growth > 0.20"}
+    - {ask: "Which product gained the most revenue in dollars?", sql: "SELECT product_name, revenue - revenue_last_year AS gain FROM mart_product_yoy ORDER BY gain DESC LIMIT 1"}
+    - {ask: "Which body wash products declined?", sql: "SELECT product_name, revenue_growth FROM mart_product_yoy WHERE category = 'Body wash' AND revenue_growth < 0 ORDER BY revenue_growth"}
+    - {ask: "Which four sunscreens shrank the most?", sql: "SELECT product_name, revenue_growth FROM mart_product_yoy WHERE category = 'Sunscreen' AND revenue_growth IS NOT NULL ORDER BY revenue_growth LIMIT 4"}
+    - {ask: "How many products made more money than the year before?", sql: "SELECT count(*) AS products FROM mart_product_yoy WHERE revenue > revenue_last_year"}
+    - {ask: "Which two products lost the most units?", sql: "SELECT product_name, units - units_last_year AS change FROM mart_product_yoy ORDER BY change LIMIT 2"}
+    - {ask: "How many products sold more units than last year?", sql: "SELECT count(*) AS products FROM mart_product_yoy WHERE units > units_last_year"}
+    - {ask: "How many of Morrowfen's products are recent launches?", sql: "SELECT count(*) AS products FROM mart_product_yoy WHERE brand = 'Morrowfen' AND is_new"}
+    - {ask: "How many products does Tindrel have?", sql: "SELECT count(*) AS products FROM mart_product_yoy WHERE brand = 'Tindrel'"}
+    - {ask: "Which products were launched in 2026?", sql: "SELECT product_name, launch_date FROM mart_product_yoy WHERE launch_date >= '2026-01-01' ORDER BY launch_date"}
+    - {ask: "How many products are in each category?", sql: "SELECT category, count(*) AS products FROM mart_product_yoy GROUP BY category ORDER BY category"}
+  mart_price_impact:
+    - {ask: "How did units change after Oakhollow's price changes in January 2026?", sql: "SELECT product_name, retailer_id, price_change, units_change FROM mart_price_impact WHERE brand = 'Oakhollow' AND NOT follows_promotion AND change_date BETWEEN '2026-01-01' AND '2026-01-31' ORDER BY units_change"}
+    - {ask: "Which price cut in 2025 raised revenue the most?", sql: "SELECT product_name, price_change, revenue_change FROM mart_price_impact WHERE price_change < 0 AND NOT follows_promotion AND change_date BETWEEN '2025-01-01' AND '2025-12-31' ORDER BY revenue_change DESC LIMIT 1"}
+    - {ask: "Which product sold the most extra units after a price change in 2025, in percent?", sql: "SELECT product_name, units_change FROM mart_price_impact WHERE NOT follows_promotion AND change_date BETWEEN '2025-01-01' AND '2025-12-31' ORDER BY units_change DESC LIMIT 1"}
+    - {ask: "Which product had the biggest price increase?", sql: "SELECT product_name, price_change FROM mart_price_impact ORDER BY price_change DESC LIMIT 1"}
+    - {ask: "Which price increase in 2025 cost the most units?", sql: "SELECT product_name, price_change, units_change FROM mart_price_impact WHERE price_change > 0 AND NOT follows_promotion AND change_date BETWEEN '2025-01-01' AND '2025-12-31' ORDER BY units_change LIMIT 1"}
+  mart_review_themes:
+    - {ask: "How many reviews are there about packaging?", sql: "SELECT sum(reviews) AS reviews FROM mart_review_themes WHERE theme = 'packaging'"}
+    - {ask: "Which brand gets the most praise for its texture?", sql: "SELECT brand, sum(positive_reviews) AS praise FROM mart_review_themes WHERE theme = 'texture' GROUP BY brand ORDER BY praise DESC LIMIT 1"}
+    - {ask: "How many negative reviews about value were written in 2026?", sql: "SELECT sum(negative_reviews) AS negative FROM mart_review_themes WHERE theme = 'value' AND month_start >= '2026-01-01'"}
+    - {ask: "Which subject do reviews mention most often?", sql: "SELECT theme, sum(reviews) AS reviews FROM mart_review_themes GROUP BY theme ORDER BY reviews DESC LIMIT 1"}
+reviews:
+  negative:
+    - What annoys buyers of Dewmarrow sunscreen?
+    - What are the complaints about Morrowfen?
+    - Why do people return Brackwater body wash?
+    - What do disappointed customers say?
+    - What do the harshest reviewers say about it?
+    - Did anyone get a rash or itchy skin?
+    - Is the packaging bad or broken?
+  positive:
+    - Why do people recommend Tindrel?
+    - What do happy customers say?
+    - What are the best things about Halcyra shampoo?
+    - What do fans enjoy about it?
+  any:
+    - Is Morrowfen body wash sticky?
+    - How does Brackwater shampoo smell?
+    - What do reviewers think of the texture?
+    - Is it good value for money according to buyers?
+    - Does Tindrel sunscreen really work?
+    - What is the general opinion of Halcyra?

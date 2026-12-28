@@ -1,0 +1,118 @@
+# Questions to tune the assistant with, in the format of questions.yml, which is only for the score.
+# The second half was the first exam. The assistant got 18 of those 30 right before any tuning on them.
+- question: Which brand has the lowest customer rating?
+  sql: SELECT brand FROM marts.mart_brand_scorecard ORDER BY rating LIMIT 1
+- question: Which brands gained share this year?
+  sql: SELECT brand FROM marts.mart_brand_scorecard WHERE share_change_points > 0
+  rows: all
+- question: What was Brackwater's revenue last year?
+  sql: SELECT revenue_last_year FROM marts.mart_brand_scorecard WHERE brand = 'Brackwater'
+- question: Name the three products whose sales fell the most in percent.
+  sql:
+    - SELECT product_name FROM marts.mart_product_yoy WHERE revenue_growth IS NOT NULL ORDER BY revenue_growth LIMIT 3
+    - SELECT product_name FROM marts.mart_product_yoy WHERE units_growth IS NOT NULL ORDER BY units_growth LIMIT 3
+- question: Which body wash brands grew their share this year?
+  sql: SELECT brand FROM marts.mart_brand_share WHERE period_type = 'year to date' AND category = 'Body wash' AND share_change_points > 0
+  rows: all
+- question: What share of shampoo revenue did Tindrel have in June 2026?
+  sql: SELECT revenue_share FROM marts.mart_brand_share WHERE period_type = 'month' AND period_start = '2026-06-01' AND category = 'Shampoo' AND brand = 'Tindrel'
+- question: How many products does each brand sell?
+  sql:
+    - SELECT brand, count(*) FROM marts.mart_product_yoy WHERE brand != 'Unknown' GROUP BY brand
+    - SELECT brand, count(*) FROM marts.mart_product_yoy GROUP BY brand
+- question: Which price increase in January 2026 hurt units the most?
+  sql:
+    - SELECT product_name FROM marts.mart_price_impact WHERE change_date BETWEEN '2026-01-01' AND '2026-01-31' AND price_change > 0 ORDER BY units_change LIMIT 1
+    - SELECT product_name FROM marts.mart_price_impact WHERE change_date BETWEEN '2026-01-01' AND '2026-01-31' AND price_change > 0 AND NOT follows_promotion ORDER BY units_change LIMIT 1
+- question: How many positive reviews mention scent?
+  sql: SELECT sum(positive_reviews) FROM marts.mart_review_themes WHERE theme = 'scent'
+- question: What was the total market revenue this year?
+  sql:
+    - SELECT sum(revenue) FROM marts.mart_brand_scorecard
+    - SELECT sum(revenue) FROM marts.mart_product_yoy
+- question: What do customers complain about with Brackwater body wash?
+  reviews: {brand: Brackwater, category: Body wash, stars: low}
+- question: Do people like the smell of Morrowfen products?
+  reviews: {brand: Morrowfen, theme: scent}
+- question: Is Dewmarrow gentle on the skin?
+  reviews: {brand: Dewmarrow, theme: skin feel}
+- question: What is Oakhollow's rating, and what do its fans say?
+  sql: SELECT rating FROM marts.mart_brand_scorecard WHERE brand = 'Oakhollow'
+  reviews: {brand: Oakhollow, stars: high}
+- question: Which brand has the most returns for its size, and what are the complaints?
+  sql: SELECT brand FROM marts.mart_brand_scorecard ORDER BY return_rate DESC LIMIT 1
+  reviews: {brand: Corvane, stars: low}
+- question: Which brand has the largest market share?
+  sql: SELECT brand FROM marts.mart_brand_scorecard ORDER BY market_share DESC LIMIT 1
+- question: Which brands lost market share this year?
+  sql: SELECT brand FROM marts.mart_brand_scorecard WHERE share_change_points < 0
+  rows: all
+- question: How much revenue did Kestrelle make this year?
+  sql: SELECT revenue FROM marts.mart_brand_scorecard WHERE brand = 'Kestrelle'
+- question: What are the five products with the highest revenue growth?
+  sql: SELECT product_name FROM marts.mart_product_yoy WHERE revenue_growth IS NOT NULL ORDER BY revenue_growth DESC LIMIT 5
+- question: Which brand has the highest return rate?
+  sql: SELECT brand FROM marts.mart_brand_scorecard ORDER BY return_rate DESC LIMIT 1
+- question: Which brand is the most expensive for what it sells?
+  sql: SELECT brand FROM marts.mart_brand_scorecard ORDER BY price_index DESC LIMIT 1
+- question: What is Corvane's average rating this year and what was it last year?
+  sql: SELECT rating, rating_last_year FROM marts.mart_brand_scorecard WHERE brand = 'Corvane'
+- question: How many new products does Kestrelle have?
+  sql: SELECT count(*) FROM marts.mart_product_yoy WHERE brand = 'Kestrelle' AND is_new
+- question: What was Kestrelle's share of sunscreen revenue in September 2026?
+  sql: SELECT revenue_share FROM marts.mart_brand_share WHERE period_type = 'month' AND period_start = '2026-09-01' AND category = 'Sunscreen' AND brand = 'Kestrelle'
+- question: Which brand sells the most face cream this year?
+  sql:
+    - SELECT brand FROM marts.mart_brand_share WHERE period_type = 'year to date' AND category = 'Face cream' ORDER BY revenue DESC LIMIT 1
+    - SELECT brand FROM marts.mart_brand_share WHERE period_type = 'year to date' AND category = 'Face cream' ORDER BY units DESC LIMIT 1
+- question: Which shampoo brands lost share this year?
+  sql: SELECT brand FROM marts.mart_brand_share WHERE period_type = 'year to date' AND category = 'Shampoo' AND share_change_points < 0
+  rows: all
+- question: Which product lost the most unit sales, in percent, after a price change in March 2026?
+  sql:
+    - SELECT product_name FROM marts.mart_price_impact WHERE change_date BETWEEN '2026-03-01' AND '2026-03-31' ORDER BY units_change LIMIT 1
+    - SELECT product_name FROM marts.mart_price_impact WHERE change_date BETWEEN '2026-03-01' AND '2026-03-31' AND NOT follows_promotion ORDER BY units_change LIMIT 1
+- question: Which three products lost the most revenue in dollars compared with last year?
+  sql: SELECT product_name FROM marts.mart_product_yoy ORDER BY revenue - revenue_last_year LIMIT 3
+- question: What is the total revenue of each category this year?
+  sql: SELECT category, sum(revenue) FROM marts.mart_brand_share WHERE period_type = 'year to date' GROUP BY category
+  rows: all
+- question: Which company has the highest revenue this year?
+  sql: SELECT owner FROM marts.mart_brand_scorecard GROUP BY owner ORDER BY sum(revenue) DESC LIMIT 1
+- question: What is Halcyra's best-selling product by units this year?
+  sql: SELECT product_name FROM marts.mart_product_yoy WHERE brand = 'Halcyra' ORDER BY units DESC LIMIT 1
+- question: Which review theme gets the most negative reviews?
+  sql: SELECT theme FROM marts.mart_review_themes GROUP BY theme ORDER BY sum(negative_reviews) DESC LIMIT 1
+- question: How many products earned less than last year?
+  sql:
+    - SELECT count(*) FROM marts.mart_product_yoy WHERE revenue < revenue_last_year
+    - SELECT count(*) FROM marts.mart_product_yoy WHERE revenue_growth < 0
+- question: What do people dislike about Corvane shampoo?
+  reviews: {brand: Corvane, category: Shampoo, stars: low}
+- question: What do customers love about Kestrelle sunscreen?
+  reviews: {brand: Kestrelle, category: Sunscreen, stars: high}
+- question: Show me complaints about Fennimore Bay bottles that leak.
+  reviews: {brand: Fennimore Bay, theme: packaging, stars: low}
+- question: Do reviewers find Oakhollow products greasy?
+  reviews: {brand: Oakhollow, theme: texture}
+- question: What do people say about the smell of Halcyra face cream?
+  reviews: {brand: Halcyra, category: Face cream, theme: scent}
+- question: Do Elmsworth buyers think the price is worth it?
+  reviews: {brand: Elmsworth, theme: value}
+- question: Are there complaints about skin irritation from Tindrel?
+  reviews: {brand: Tindrel, theme: skin feel, stars: low}
+- question: How did Corvane's rating change since last year, and what do unhappy buyers say?
+  sql: SELECT rating, rating_last_year FROM marts.mart_brand_scorecard WHERE brand = 'Corvane'
+  reviews: {brand: Corvane, stars: low}
+- question: How much market share did Avelisse lose, and what do its customers complain about?
+  sql: SELECT share_change_points FROM marts.mart_brand_scorecard WHERE brand = 'Avelisse'
+  reviews: {brand: Avelisse, stars: low}
+- question: What is Juniper Vale's return rate, and why are buyers unhappy?
+  sql: SELECT return_rate FROM marts.mart_brand_scorecard WHERE brand = 'Juniper Vale'
+  reviews: {brand: Juniper Vale, stars: low}
+- question: Which brand lost the most market share, and what do its critics say?
+  sql: SELECT brand FROM marts.mart_brand_scorecard ORDER BY share_change_points LIMIT 1
+  reviews: {brand: Avelisse, stars: low}
+- question: How fast is Dewmarrow's revenue growing, and what do customers praise?
+  sql: SELECT revenue_growth FROM marts.mart_brand_scorecard WHERE brand = 'Dewmarrow'
+  reviews: {brand: Dewmarrow, stars: high}

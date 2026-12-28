@@ -38,11 +38,12 @@ packages = ["src/finny"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # Plain pytest runs only the tests that need no containers.
-addopts = "-m 'not kafka and not spark and not lake and not reports'"
+addopts = "-m 'not kafka and not spark and not lake and not reports and not assistant'"
 markers = [
   "kafka: needs the running Kafka and schema registry containers",
   "spark: runs in the Spark container, see spark-test in docker-compose.yml",
   "reports: compares the finished reports in Postgres with the answer key",
+  "assistant: needs Postgres, the review index and the running models",
   "lake: compares the real lake with the answer key, also in the Spark container",
 ]
 

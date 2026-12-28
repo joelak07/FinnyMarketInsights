@@ -52,6 +52,11 @@ def _parser() -> argparse.ArgumentParser:
     check = commands.add_parser("check", help="check that the lake lost and duplicated nothing")
     check.add_argument("--record", action="store_true", help="also keep the result in Postgres")
 
+    commands.add_parser("index", help="index new review texts, so the assistant can search them")
+    score = commands.add_parser("score", help="mark the assistant's answers to known questions")
+    score.add_argument("questions", type=Path, nargs="?", default=Path("assistant/questions.yml"))
+    score.add_argument("--output", type=Path, help="also write the result here, as Markdown")
+
     fault = commands.add_parser("inject", help="cause a problem on purpose")
     fault.add_argument(
         "fault", choices=["broken", "late", "unknown-product", "repeated-day", "breaking-schema"]
@@ -92,6 +97,16 @@ def _run(args: argparse.Namespace) -> int:
         return 0
     if args.command in ("stream", "check", "load", "publish"):
         return _spark(args)
+    if args.command in ("index", "score"):
+        # Imported here because only the dashboard image can reach Postgres and the models.
+        from finny.assistant import ollama, reviews, score
+
+        if args.command == "score":
+            return score.run(args.questions, args.output)
+        reviews.index()
+        ollama.warm_up()
+        print("The assistant is ready")
+        return 0
     return _inject(args)
 
 

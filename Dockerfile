@@ -43,8 +43,12 @@ FROM base AS dashboard
 COPY requirements-dashboard.txt ./
 RUN pip install --no-cache-dir -r requirements-dashboard.txt
 COPY dashboard ./dashboard
+COPY pyproject.toml ./
+COPY src ./src
+COPY contracts ./contracts
+COPY assistant ./assistant
 # Only this image's own files are needed offline, so no usage statistics are sent.
-ENV PYTHONUNBUFFERED=1 STREAMLIT_BROWSER_GATHER_USAGE_STATS=false STREAMLIT_SERVER_HEADLESS=true \
+ENV PYTHONPATH=/app/src PYTHONUNBUFFERED=1 STREAMLIT_BROWSER_GATHER_USAGE_STATS=false STREAMLIT_SERVER_HEADLESS=true \
   STREAMLIT_CLIENT_TOOLBAR_MODE=viewer
 CMD ["streamlit", "run", "dashboard/app.py", "--server.address=0.0.0.0", "--server.port=8501"]
 

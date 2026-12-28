@@ -195,9 +195,9 @@ The platform runs in three modes, one at a time, and the largest is planned at a
 | Spark | 3.0 | 3.0 | – |
 | Postgres | 1.0 | 1.5 | 1.5 |
 | Airflow | – | 2.5 | – |
-| Dashboard and embedding model | – | 0.5 | 1.0 |
+| Dashboard | – | 0.5 | 0.5 |
 | Prometheus and Grafana | 0.7 | 0.7 | – |
-| Ollama, running on Windows | – | – | 2.5 |
+| Ollama | – | – | 3.0 |
 | **Total** | **6.5** | **8.2** | **5.0** |
 
 These are planning limits, not measurements, and each build phase will test them. Airflow is the tightest: its standard Docker setup asks for at least 4 GB, so this design uses the lighter LocalExecutor without Celery or Redis. Airflow, Spark and dbt share one container with a 5 GB limit, and used 3.4 GB at most in tests. The history is loaded in parts of 500,000 rows, because loading all 6.6 million sales at once ran out of memory. A container per task would need access to Docker itself, which means control of the whole PC.
@@ -206,15 +206,23 @@ The internet is needed once, to download the Docker images and models. After tha
 
 ## Assistant
 
-The assistant is a thin layer over the five answer tables and the review search index. It picks a route for each question:
+The assistant is a thin layer over the five answer tables and the review search index. It picks a route for each question, by comparing it with example questions:
 
 - **SQL:** “Which shampoo brands lost share this year?” The model writes a query, and the answer shows both the query and the result.
-- **Review search:** “What do people dislike about this shampoo?” It finds matching reviews and summarises them with links to each one.
+- **Review search:** “What do people dislike about this shampoo?” It finds matching reviews and summarises them with the number of each one.
 - **Both:** “Why did this brand decline?” SQL finds when and where, then reviews from that period help explain it.
 
-The model can read only the answer tables. Each query must be a single `SELECT`, and it has a time limit and a row limit. A fixed set of 30 questions with known answers measures how often it is right, and that score goes in the README.
+The model can read only the answer tables. Its query runs as a Postgres cursor, which accepts nothing but a single `SELECT`, and it has a time limit and a row limit. Figures on screen come from the query’s result, never from the model’s own words.
 
-The first model to try is Qwen2.5-Coder 1.5B, which is small enough to suit a 2 GB GPU and has an Apache 2.0 license. It will get some questions wrong, so the dashboard never depends on it.
+Ollama runs in a container, so nothing has to be installed on the PC. The question model, Qwen2.5-Coder 1.5B, has an Apache 2.0 license and fits a 2 GB GPU. The search model, all-MiniLM, is tiny and runs on the processor. Many reviews share the same words, so 65,650 reviews need only 1,674 entries in the index, and an exact search is fast enough.
+
+**Measured result: 21 of 30 right.** An early version got 18 of 30 in a first exam. Those questions then became practice, and a new exam was written before the tuning and answered once after it. What helped most was giving the small model less to do:
+
+- It sees one table at a time instead of all five.
+- Brand and product names are looked up in lists, not guessed.
+- Code catches queries that are valid but wrong, such as a brand copied from an example.
+
+It still gets about one question in three wrong, so the dashboard never depends on it.
 
 ## Interview demos
 

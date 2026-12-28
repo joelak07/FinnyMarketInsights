@@ -1,0 +1,84 @@
+# The exam: 30 questions, written before the last round of tuning and answered once, after it.
+# Never use them as examples in a prompt, and never change the assistant because of one of them.
+# Practise on practice.yml instead.
+#
+# sql: a query with the right answer, or several if more than one reading is fair
+# rows: `all` if the answer must hold exactly these rows. Otherwise they must come first
+# reviews: what at least four of the first five reviews found must have in common
+- question: Which company owns the brand with the best rating?
+  sql: SELECT owner FROM marts.mart_brand_scorecard ORDER BY rating DESC LIMIT 1
+- question: Which three brands bring in the most money?
+  sql: SELECT brand FROM marts.mart_brand_scorecard ORDER BY revenue DESC LIMIT 3
+- question: What is Halcyra's market share?
+  sql: SELECT market_share FROM marts.mart_brand_scorecard WHERE brand = 'Halcyra'
+- question: Which brands earned less than they did last year?
+  sql: SELECT brand FROM marts.mart_brand_scorecard WHERE revenue < revenue_last_year
+  rows: all
+- question: Which brand's rating dropped the most since last year?
+  sql: SELECT brand FROM marts.mart_brand_scorecard ORDER BY rating - rating_last_year LIMIT 1
+- question: How many brands are priced above the market average?
+  sql: SELECT count(*) FROM marts.mart_brand_scorecard WHERE price_index > 1
+- question: Which brand got the fewest reviews this year?
+  sql: SELECT brand FROM marts.mart_brand_scorecard ORDER BY reviews LIMIT 1
+- question: Which brand gained the most share in sunscreen this year?
+  sql: SELECT brand FROM marts.mart_brand_share WHERE period_type = 'year to date' AND category = 'Sunscreen' ORDER BY share_change_points DESC LIMIT 1
+- question: What was Avelisse's share of face cream in February 2026?
+  sql: SELECT revenue_share FROM marts.mart_brand_share WHERE period_type = 'month' AND period_start = '2026-02-01' AND category = 'Face cream' AND brand = 'Avelisse'
+- question: Which category brings in the most revenue this year?
+  sql: SELECT category FROM marts.mart_brand_share WHERE period_type = 'year to date' GROUP BY category ORDER BY sum(revenue) DESC LIMIT 1
+- question: Which brand leads the body wash category in units this year?
+  sql: SELECT brand FROM marts.mart_brand_share WHERE period_type = 'year to date' AND category = 'Body wash' ORDER BY units DESC LIMIT 1
+- question: What is the best-selling shampoo this year?
+  sql:
+    - SELECT product_name FROM marts.mart_product_yoy WHERE category = 'Shampoo' ORDER BY units DESC LIMIT 1
+    - SELECT product_name FROM marts.mart_product_yoy WHERE category = 'Shampoo' ORDER BY revenue DESC LIMIT 1
+- question: How many sunscreens are on sale?
+  sql: SELECT count(*) FROM marts.mart_product_yoy WHERE category = 'Sunscreen'
+- question: Which Fennimore Bay product grew the most?
+  sql:
+    - SELECT product_name FROM marts.mart_product_yoy WHERE brand = 'Fennimore Bay' AND revenue_growth IS NOT NULL ORDER BY revenue_growth DESC LIMIT 1
+    - SELECT product_name FROM marts.mart_product_yoy WHERE brand = 'Fennimore Bay' AND units_growth IS NOT NULL ORDER BY units_growth DESC LIMIT 1
+- question: Which products are new this year?
+  sql:
+    - SELECT product_name FROM marts.mart_product_yoy WHERE is_new AND brand != 'Unknown'
+    - SELECT product_name FROM marts.mart_product_yoy WHERE is_new
+  rows: all
+- question: What was the largest price rise for a Corvane product?
+  sql: SELECT max(price_change) FROM marts.mart_price_impact WHERE brand = 'Corvane'
+- question: How many units did Avelisse sell in the four weeks after its price changes in March 2026?
+  sql:
+    - SELECT sum(units_after) FROM marts.mart_price_impact WHERE brand = 'Avelisse' AND change_date BETWEEN '2026-03-01' AND '2026-03-31'
+    - SELECT sum(units_after) FROM marts.mart_price_impact WHERE brand = 'Avelisse' AND change_date BETWEEN '2026-03-01' AND '2026-03-31' AND NOT follows_promotion
+- question: How many negative reviews did Corvane get about scent?
+  sql:
+    - SELECT sum(negative_reviews) FROM marts.mart_review_themes WHERE brand = 'Corvane' AND theme = 'scent'
+    - SELECT sum(negative_reviews) FROM marts.mart_review_themes WHERE brand = 'Corvane' AND theme = 'scent' AND month_start >= '2026-01-01'
+- question: What are Elmsworth customers unhappy with?
+  reviews: {brand: Elmsworth, stars: low}
+- question: What do buyers appreciate about Fennimore Bay face cream?
+  reviews: {brand: Fennimore Bay, category: Face cream, stars: high}
+- question: Does Kestrelle shampoo smell nice?
+  reviews: {brand: Kestrelle, category: Shampoo, theme: scent}
+- question: Does the pump on Juniper Vale bottles work?
+  reviews: {brand: Juniper Vale, theme: packaging}
+- question: Is Avelisse worth the money according to its buyers?
+  reviews: {brand: Avelisse, theme: value}
+- question: Did anyone say Halcyra did nothing for them?
+  reviews: {brand: Halcyra, theme: results, stars: low}
+- question: Is Brackwater sunscreen sticky?
+  reviews: {brand: Brackwater, category: Sunscreen, theme: texture}
+- question: What is Morrowfen's rating, and what are its worst reviews about?
+  sql: SELECT rating FROM marts.mart_brand_scorecard WHERE brand = 'Morrowfen'
+  reviews: {brand: Morrowfen, stars: low}
+- question: How much did Tindrel earn this year, and what do people like about it?
+  sql: SELECT revenue FROM marts.mart_brand_scorecard WHERE brand = 'Tindrel'
+  reviews: {brand: Tindrel, stars: high}
+- question: Which brand has the lowest price level, and what do buyers complain about?
+  sql: SELECT brand FROM marts.mart_brand_scorecard ORDER BY price_index LIMIT 1
+  reviews: {brand: Tindrel, stars: low}
+- question: Did Corvane lose share in shampoo this year, and what problems do customers report?
+  sql: SELECT share_change_points FROM marts.mart_brand_share WHERE period_type = 'year to date' AND category = 'Shampoo' AND brand = 'Corvane'
+  reviews: {brand: Corvane, category: Shampoo, stars: low}
+- question: How many units did Kestrelle sell in sunscreen this year, and why do people love it?
+  sql: SELECT units FROM marts.mart_brand_share WHERE period_type = 'year to date' AND category = 'Sunscreen' AND brand = 'Kestrelle'
+  reviews: {brand: Kestrelle, category: Sunscreen, stars: high}

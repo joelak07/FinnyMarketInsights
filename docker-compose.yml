@@ -130,11 +130,54 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
     ports: ["127.0.0.1:8501:8501"]
-    environment: {FINNY_DASHBOARD_POSTGRES: "postgresql://reader:reader@postgres:5432/finny"}
+    environment: &dashboard-env
+      FINNY_DASHBOARD_POSTGRES: postgresql://reader:reader@postgres:5432/finny
+      FINNY_ASSISTANT_POSTGRES: postgresql://assistant:assistant@postgres:5432/finny
+      FINNY_OLLAMA: http://ollama:11434
+
+  # The assistant's models. With an NVIDIA GPU, add docker-compose.gpu.yml to answer faster.
+  ollama:
+    image: ollama/ollama:0.40.26
+    profiles: [assistant]
+    mem_limit: 3g
+    ports: ["127.0.0.1:11434:11434"]
+    environment: {OLLAMA_KEEP_ALIVE: 30m, OLLAMA_NUM_PARALLEL: "1"}
+    volumes: ["ollama:/root/.ollama"]
+    healthcheck:
+      test: ollama list
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Downloads the models the first time. After that it needs no internet.
+  models:
+    image: ollama/ollama:0.40.26
+    profiles: [assistant]
+    mem_limit: 256m
+    environment: {OLLAMA_HOST: "ollama:11434"}
+    entrypoint: ["sh", "-c"]
+    command:
+      - for m in qwen2.5-coder:1.5b all-minilm; do ollama show $$m > /dev/null 2>&1 || ollama pull $$m || exit 1; done
+    depends_on:
+      ollama: {condition: service_healthy}
+
+  # Gets the assistant ready: docker compose up -d dashboard review-index
+  review-index:
+    image: finny-dashboard:local
+    command: ["python", "-m", "finny", "index"]
+    profiles: [assistant]
+    mem_limit: 512m
+    depends_on:
+      postgres: {condition: service_healthy}
+      models: {condition: service_completed_successfully}
+    environment:
+      <<: *dashboard-env
+      FINNY_POSTGRES: postgresql://finny:finny@postgres:5432/finny
 
   postgres:
-    image: postgres:17
-    profiles: [batch]
+    # The official Postgres 17 with pgvector added, for the review search.
+    image: pgvector/pgvector:1.0.0-pg17-trixie
+    profiles: [batch, assistant]
     mem_limit: 1536m
     shm_size: 256m
     ports: ["127.0.0.1:5433:5432"]
@@ -228,5 +271,6 @@ services:
 volumes:
   kafka-data:
   lake:
+  ollama:
   postgres-data:
   prometheus-data:

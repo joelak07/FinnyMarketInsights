@@ -1,0 +1,10 @@
+# Lets the assistant use an NVIDIA GPU. Save this line in a file named .env to always include it:
+# COMPOSE_FILE=docker-compose.yml;docker-compose.gpu.yml
+# On Linux and macOS, use : instead of ;
+services:
+  ollama:
+    gpus: all
+    environment:
+      # The first start compiles code for the GPU, which can take minutes. This keeps the result.
+      CUDA_CACHE_PATH: /root/.ollama/cuda-cache
+      CUDA_CACHE_MAXSIZE: "2147483648"

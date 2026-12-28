@@ -4,9 +4,10 @@ FinnyMarketInsights shows a Consumer Market Insights analyst which products, bra
 are winning in a market, and why. It processes live sales and customer reviews from a simulated
 US personal care market, runs offline on one PC, and uses only free tools.
 
-Phases 1 to 4 are in place: the market generator, data contracts, Kafka, a schema registry, a
+Phases 1 to 5 are in place: the market generator, data contracts, Kafka, a schema registry, a
 Spark job that sorts every message into Delta Lake tables, an Airflow pipeline that turns them
-into the analyst's answer tables with dbt, a dashboard for the analyst, and monitoring. The
+into the analyst's answer tables with dbt, a dashboard for the analyst, monitoring, and an
+assistant that answers questions in plain English with an AI model on the same PC. The
 [design](docs/architecture.md) covers the full platform, including the parts not built yet.
 
 ## Run it
@@ -131,7 +132,47 @@ else. The same tables can be queried directly, in the `marts` schema:
 docker compose exec postgres psql -U finny -c "select brand, market_share, share_change_points, revenue_growth, rating from marts.mart_brand_scorecard order by share_change_points"
 ```
 
-To go back to streaming, run `docker compose --profile batch stop` and then `docker compose up -d`.
+## Ask a question
+
+The dashboard's last page answers questions such as "How much market share did Avelisse lose, and
+what do its customers complain about?" Start it once the reports are built, with Airflow stopped:
+
+```
+docker compose stop airflow
+docker compose up -d dashboard review-index
+```
+
+The first start downloads the models, about 5 GB in all. After that it works offline, with no account
+and no costs. `docker compose logs review-index` says when the assistant is ready.
+
+With an NVIDIA GPU, save this line in a file named `.env`. On Linux and macOS, use `:` instead of `;`:
+
+```
+COMPOSE_FILE=docker-compose.yml;docker-compose.gpu.yml
+```
+
+On a laptop with a 2 GB GPU, answers take 2 to 5 seconds. Without the GPU, the first took 46 seconds
+and the next one 7.
+
+**It got 21 of 30 test questions right.** It does well on reviews (6 of 7) and on questions about
+figures and reviews together (5 of 5), and less well on figures alone (10 of 18). The model is small enough for a 2 GB
+GPU, so it makes mistakes. That is why the page always shows the query, and why the other pages don't
+use it. [Every question and result](assistant/SCORE.md) is listed. To repeat the test, run
+`uv run finny score`. A second run also gave 21, but two questions swapped places, because a GPU
+rounds slightly differently each time.
+
+How it works:
+
+1. The question is sorted by the example questions that mean nearly the same.
+2. For figures, the model writes a query for one table. If Postgres refuses it, the model gets the
+   reason and tries again.
+3. For reviews, pgvector finds the closest ones, and the model sums them up. Every statement names
+   its reviews, and statements that share no words with them are dropped.
+
+The model can't do any harm. Its database account can only read the five answer tables, for at most
+five seconds, and Postgres accepts nothing but a single `SELECT` from it.
+
+To go back to streaming, run `docker compose --profile batch --profile assistant stop` and then `docker compose up -d`.
 
 ## Develop
 
@@ -159,4 +200,10 @@ open every dashboard page:
 
 ```
 uv run pytest -m reports
+```
+
+And to test the assistant, with the models running:
+
+```
+uv run pytest -m assistant
 ```

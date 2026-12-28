@@ -54,22 +54,143 @@ models:
   - name: sales_by_day
     description: Daily sales with today's product details, up to the report date.
   - name: mart_product_yoy
-    description: Which products sold better this year than last?
+    description: One row per product, this year against last year. Use it for questions about products.
     columns:
       - name: product_id
+        description: "code such as P00001"
         data_tests: [not_null, unique]
+      - name: product_name
+        description: "full name of the product"
+      - name: brand
+        description: "brand of the product"
+      - name: owner
+        description: "company that owns the brand"
+      - name: category
+        description: "product category"
+      - name: launch_date
+        description: "first day on sale"
+      - name: revenue
+        description: "USD this year"
+      - name: revenue_last_year
+        description: "USD in the same months of last year"
+      - name: units
+        description: "units sold this year, less returns"
+      - name: units_last_year
+        description: "units sold last year, less returns"
+      - name: is_new
+        description: "true if launched too recently to compare with last year"
+      - name: revenue_growth
+        description: "0.10 means 10% more revenue than last year, null for new products"
+      - name: units_growth
+        description: "0.10 means 10% more units than last year, null for new products"
   - name: mart_brand_share
-    description: Which brands are losing market share?
+    description: One row per brand, category and period. Use it for share or revenue within a category or month.
     columns:
       - name: period_type
+        description: "'month' or 'year to date'. Always filter on one of them"
         data_tests:
           - accepted_values: {arguments: {values: [month, year to date]}}
+      - name: period_start
+        description: "first day of the month, or 1 January for 'year to date'"
+      - name: category
+        description: "product category"
+      - name: brand
+        description: "brand"
+      - name: revenue
+        description: "USD in the period"
+      - name: revenue_last_year
+        description: "USD in the same period of last year"
+      - name: units
+        description: "units in the period"
+      - name: units_last_year
+        description: "units in the same period of last year"
+      - name: revenue_share
+        description: "market share of the category, 0.13 means 13%"
+      - name: revenue_share_last_year
+        description: "the same a year before"
+      - name: share_change_points
+        description: "change in market share, negative means share was lost"
+      - name: unit_share
+        description: "share of the units sold in the category"
   - name: mart_brand_scorecard
-    description: Which brands are doing better overall?
+    description: One row per brand for this year over all categories. Use it for questions about brands or companies.
     columns:
       - name: brand
+        description: "brand"
         data_tests: [not_null, unique]
+      - name: owner
+        description: "company that owns the brand"
+      - name: revenue
+        description: "USD this year"
+      - name: revenue_last_year
+        description: "USD in the same months of last year"
+      - name: revenue_growth
+        description: "0.10 means 10% more than last year"
+      - name: market_share
+        description: "share of all revenue, 0.13 means 13%"
+      - name: share_change_points
+        description: "change in market share, negative means share was lost"
+      - name: price_index
+        description: "price level, 1.10 means 10% dearer than average"
+      - name: rating
+        description: "average stars this year, 1 to 5"
+      - name: rating_last_year
+        description: "average stars last year"
+      - name: reviews
+        description: "number of reviews this year"
+      - name: return_rate
+        description: "part of the units sold that was returned, 0.02 means 2%"
+      - name: return_rate_last_year
+        description: "the same last year"
   - name: mart_price_impact
-    description: Did a price change help or hurt?
+    description: One row per price change of a product at a retailer. Compares the 28 days before and after.
+    columns:
+      - name: retailer_id
+        description: "code such as R01"
+      - name: change_date
+        description: "day of the new price"
+      - name: old_price
+        description: "USD"
+      - name: new_price
+        description: "USD"
+      - name: follows_promotion
+        description: "true if a promotion ended that day, which blurs the comparison"
+      - name: product_name
+        description: "full name of the product"
+      - name: brand
+        description: "brand"
+      - name: category
+        description: "product category"
+      - name: price_change
+        description: "0.12 means 12% dearer, negative means cheaper"
+      - name: units_before
+        description: "units in the 28 days before"
+      - name: units_after
+        description: "units in the 28 days after"
+      - name: units_change
+        description: "-0.10 means 10% fewer units"
+      - name: others_units_change
+        description: "the same for competing brands"
+      - name: revenue_change
+        description: "change in revenue"
   - name: mart_review_themes
-    description: What do customers praise or complain about?
+    description: One row per month, product and theme that reviews mention. Use it to count reviews.
+    columns:
+      - name: month_start
+        description: "first day of the month"
+      - name: product_name
+        description: "full name of the product"
+      - name: brand
+        description: "brand"
+      - name: category
+        description: "product category"
+      - name: theme
+        description: "subject of the review"
+      - name: reviews
+        description: "number of reviews"
+      - name: average_rating
+        description: "average stars"
+      - name: positive_reviews
+        description: "number with 4 or 5 stars"
+      - name: negative_reviews
+        description: "number with 1 or 2 stars"

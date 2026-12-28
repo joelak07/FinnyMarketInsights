@@ -11,6 +11,7 @@ on-run-start:
   - "{{ create_users() }}"
 on-run-end:
   - "grant usage on schema core, marts to reader"
+  - "grant usage on schema marts to assistant"
   - "create schema if not exists ops"
   - "grant usage on schema core, lake, ops to monitor"
   - "grant select on core.report_day, lake.day_load to monitor"
@@ -21,6 +22,10 @@ models:
     +grants: {select: [reader]}
     dimensions: {+schema: core}
     facts: {+schema: core}
-    marts: {+schema: marts}
+    marts:
+      +schema: marts
+      +grants: {select: [reader, assistant]}
+      # The descriptions in models.yml go into Postgres, where the assistant reads them.
+      +persist_docs: {relation: true, columns: true}
 seeds:
   finny: {+schema: core}
