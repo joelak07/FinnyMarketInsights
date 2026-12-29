@@ -16,6 +16,7 @@ figures:
     - {ask: "Compare Tindrel's return rate with last year.", sql: "SELECT return_rate, return_rate_last_year FROM mart_brand_scorecard WHERE brand = 'Tindrel'"}
     - {ask: "Which brand's market share fell the most?", sql: "SELECT brand, share_change_points FROM mart_brand_scorecard ORDER BY share_change_points LIMIT 1"}
     - {ask: "Which brands are gaining or losing share of the whole market?", sql: "SELECT brand, share_change_points FROM mart_brand_scorecard ORDER BY share_change_points DESC"}
+    - {ask: "Which brands are doing badly?", sql: "SELECT brand, revenue_growth FROM mart_brand_scorecard ORDER BY revenue_growth"}
     - {ask: "Which company sold the least?", sql: "SELECT owner, sum(revenue) AS revenue FROM mart_brand_scorecard GROUP BY owner ORDER BY revenue LIMIT 1"}
   mart_brand_share:
     - {ask: "What were the units of each category last year?", sql: "SELECT category, sum(units_last_year) AS units FROM mart_brand_share WHERE period_type = 'year to date' GROUP BY category ORDER BY units DESC"}
@@ -69,6 +70,8 @@ figures:
   mart_country_brands:
     - {ask: "Which brand is the biggest in Spain?", sql: "SELECT brand, sum(revenue) AS revenue FROM mart_country_brands WHERE country = 'Spain' GROUP BY brand ORDER BY revenue DESC LIMIT 1"}
     - {ask: "Which brands sell best in Latin America?", sql: "SELECT brand, sum(revenue) AS revenue FROM mart_country_brands WHERE region = 'Latin America' GROUP BY brand ORDER BY revenue DESC"}
+    - {ask: "Which brands are doing badly in Spain?", sql: "SELECT brand, sum(revenue) / sum(revenue_last_year) - 1 AS revenue_growth FROM mart_country_brands WHERE country = 'Spain' GROUP BY brand ORDER BY revenue_growth"}
+    - {ask: "What brands are performing well in Italy?", sql: "SELECT brand, sum(revenue) / sum(revenue_last_year) - 1 AS revenue_growth FROM mart_country_brands WHERE country = 'Italy' GROUP BY brand ORDER BY revenue_growth DESC"}
     - {ask: "Which country buys the most sunscreen?", sql: "SELECT country, sum(revenue) AS revenue FROM mart_country_brands WHERE category = 'Sunscreen' GROUP BY country ORDER BY revenue DESC LIMIT 1"}
     - {ask: "In which region does Halcyra sell the most?", sql: "SELECT region, sum(revenue) AS revenue FROM mart_country_brands WHERE brand = 'Halcyra' GROUP BY region ORDER BY revenue DESC LIMIT 1"}
     - {ask: "What is Tindrel's share of shampoo in Brazil?", sql: "SELECT revenue_share FROM mart_country_brands WHERE brand = 'Tindrel' AND category = 'Shampoo' AND country = 'Brazil'"}

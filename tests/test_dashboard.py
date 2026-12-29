@@ -21,9 +21,7 @@ sys.path.insert(0, str(FOLDER))
 
 def show(title: str) -> None:
     import app
-    import streamlit as st
 
-    st.session_state.setdefault("owner", "Northmere Group")
     app.PAGES[title][0]()
 
 
@@ -38,7 +36,9 @@ def test_the_app_starts_and_shows_how_current_it_is():
     page = AppTest.from_file(FOLDER / "app.py", default_timeout=60).run()
     assert not page.exception
     assert not page.error
-    assert "Complete up to" in page.sidebar.caption[0].value
+    assert page.sidebar.caption[0].value == "Your brands: Corvane, Halcyra, Oakhollow"
+    assert "Complete up to" in page.sidebar.caption[1].value
+    assert not page.sidebar.selectbox  # There is one company, so there is nothing to choose.
 
 
 @pytest.mark.reports
@@ -96,7 +96,7 @@ def test_the_question_page_says_when_the_models_are_off(monkeypatch):
     from finny.assistant import ollama
 
     monkeypatch.setattr(ollama, "URL", "http://127.0.0.1:9")
-    page = open_page("Ask a question")
+    page = open_page("Ask Finny!")
     page.chat_input[0].set_value("Which brand is the cheapest?").run()
     assert not page.exception
     assert "not running" in page.error[0].value
@@ -104,7 +104,7 @@ def test_the_question_page_says_when_the_models_are_off(monkeypatch):
 
 @pytest.mark.assistant
 def test_a_conversation_on_the_page():
-    page = open_page("Ask a question")
+    page = open_page("Ask Finny!")
     page.button[2].click().run()
     assert not page.exception
     assert [box.label for box in page.expander] == ["How I got this", "The 6 closest reviews"]
@@ -113,5 +113,36 @@ def test_a_conversation_on_the_page():
     assert not page.exception
     assert len(page.code) == 2  # The first answer is still there.
     assert "'Tindrel'" in page.code[1].value
+    page.chat_input[0].set_value("Which brand is the cheapest?").run()
+    page.chat_input[0].set_value("what about others").run()
+    assert not page.exception
+    assert "OFFSET 1" in page.code[3].value
+    page.chat_input[0].set_value("how is canada performing").run()
+    page.chat_input[0].set_value("compare it with india").run()
+    assert not page.exception
+    assert set(page.dataframe[-1].value["country"]) == {"Canada", "India"}
+    page.chat_input[0].set_value("how has canada performed last year").run()
+    page.chat_input[0].set_value("compare it with this year").run()
+    assert not page.exception
+    assert "revenue_last_year, revenue," in page.code[-1].value
+    page.chat_input[0].set_value("what is the market share of corvane shampoo globally").run()
+    page.chat_input[0].set_value("how is it in india").run()
+    assert not page.exception
+    for name in ("Corvane", "Shampoo", "India", "market_share"):
+        assert name in page.code[-1].value
+    months = "how did all brands perform last 3 months compared to the 3 months prior to that"
+    page.chat_input[0].set_value(months).run()
+    assert not page.exception
+    assert len(page.dataframe[-1].value) == 12
+    page.chat_input[0].set_value("how did morrowfen perform in india in july 2026").run()
+    page.chat_input[0].set_value("market share").run()
+    assert not page.exception
+    for name in ("Morrowfen", "India", "2026-07-01", "market_share"):
+        assert name in page.code[-1].value
+    page.chat_input[0].set_value("how is Elmsworth doing").run()
+    page.chat_input[0].set_value("with respect to market share and revenue growth").run()
+    assert not page.exception
+    for name in ("Elmsworth", "market_share", "revenue_growth"):
+        assert name in page.code[-1].value
     page.sidebar.button[0].click().run()
     assert not page.code

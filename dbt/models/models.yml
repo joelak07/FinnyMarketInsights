@@ -277,3 +277,22 @@ models:
         description: "market share of this category in this country, 0.13 means 13%"
       - name: share_change_points
         description: "change in that market share, negative means share was lost"
+  - name: mart_country_months
+    description: One row per month, country, category and brand. Use it for one month in a country or region.
+    columns:
+      - name: period_start
+        description: "first day of the month"
+        data_tests: [not_null]
+      - name: region
+        description: "part of the world, such as 'North Europe' or 'Asia Pacific'"
+      - name: country
+        description: "country"
+        data_tests: [not_null]
+      - name: category
+        description: "product category"
+      - name: brand
+        description: "brand"
+      - name: revenue
+        description: "USD in that month"
+      - name: units
+        description: "units sold in that month, less returns"

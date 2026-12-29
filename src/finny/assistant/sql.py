@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import date
 
 import psycopg
 
@@ -22,6 +24,14 @@ POSTGRES = os.environ.get(
 )
 MAX_ROWS = 200
 ATTEMPTS = 3
+RECENT_MONTHS = re.compile(r"\b(last|past|previous) (\w+ )?(months?|quarters?)\b", re.IGNORECASE)
+# "Which brands", "what brands" or "list the brands" asks for more than one.
+SEVERAL = re.compile(
+    r"which\b[\w\s]*?\b(?:brands|products|companies|categories)\b"
+    r"|(?:which|what|list|name|show)(?: \w+){0,2}? "
+    r"(?:brands|products|companies|categories|countries|regions)\b",
+    re.IGNORECASE,
+)
 
 RULES = """You write one PostgreSQL SELECT query that answers a question about a market.
 Use only this table and these columns:
@@ -93,24 +103,40 @@ def run(query: str) -> Answer:
     return answer
 
 
-def check(question: str, query: str, not_named: list[str]) -> str | None:
+def check(question: str, query: str, not_named: list[str], named: Sequence[str] = ()) -> str | None:
     """Mistakes that Postgres can't notice, because the query is valid but answers wrongly."""
     copied = [brand for brand in not_named if f"'{brand}'" in query]
     if copied:
         return f"The question doesn't mention {copied[0]}"
-    several = re.match(r"which\b[\w\s]*?\b(brands|products|companies|categories)\b", question, re.I)
+    # Without this, the share of one brand's shampoo could be answered with the whole brand's.
+    ignored = [name for name in named if f"'{name}'" not in query]
+    if ignored:
+        return f"The question is about {ignored[0]}, so filter on '{ignored[0]}'"
+    # The date of a launch says nothing about when something was sold.
+    dates = r"_start\b|_date\b" if "launch" in question.lower() else r"_start\b|\bchange_date\b"
+    if RECENT_MONTHS.search(question) and not re.search(dates, query):
+        return "The question is about recent months, so filter on their dates"
+    if re.search(r"\b(now\(|current_date|current_timestamp)", query, re.IGNORECASE):
+        return "Today is not the real date, so write the dates in the query"
+    several = SEVERAL.match(question)
     if several and re.search(r"\bLIMIT 1$", query, re.IGNORECASE):
-        return f"The question asks for all {several[1]}, so remove the LIMIT"
+        return f"The question asks for all {several[0].split()[-1]}, so remove the LIMIT"
     return None
 
 
 def ask(
-    question: str, about: str, today: object, examples: list[tuple], not_named: list[str]
+    question: str,
+    about: str,
+    today: object,
+    examples: list[tuple],
+    not_named: list[str],
+    named: Sequence[str] = (),
 ) -> Answer:
     """Write a query and run it. If it is refused, the model gets the reason and tries again.
 
-    `not_named` are the brands the question doesn't mention. The model sometimes copies one from
-    an example, which would give a wrong answer that looks right.
+    `not_named` are the names the question doesn't mention. The model sometimes copies one from
+    an example, which would give a wrong answer that looks right. `named` are those it does mention,
+    and the query must use them all.
     """
     messages = [{"role": "system", "content": RULES.format(table=about, today=today)}]
     for example, query in examples:
@@ -122,8 +148,11 @@ def ask(
     answer = Answer(error="No query was written")
     for _ in range(ATTEMPTS):
         query = clean(ollama.chat(messages))
-        mistake = check(question, query, not_named)
+        mistake = check(question, query, not_named, named)
         answer = Answer(query, error=mistake) if mistake else run(query)
+        if len(answer.rows) > 1 and not any(isinstance(v, str | date) for v in answer.rows[0]):
+            # A list of figures means nothing without the names they belong to.
+            answer = Answer(query, error="Also select the name that each figure belongs to")
         if not answer.error:
             break
         messages += [

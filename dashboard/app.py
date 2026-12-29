@@ -18,6 +18,8 @@ import streamlit as st
 
 from finny.assistant import answer
 
+# The company the analyst works for. All other companies are its competitors.
+COMPANY = "Castellan Brands"
 EVERY_CATEGORY = "All categories"
 EVERY_REGION = "All regions"
 EVERY_PRODUCT = "All products"
@@ -39,7 +41,7 @@ def mark_owner(frame: pd.DataFrame) -> pd.DataFrame:
 
 def my_brands() -> list[str]:
     brands = reports.brands()
-    return brands[brands["owner"] == st.session_state.owner]["brand"].tolist()
+    return brands[brands["owner"] == COMPANY]["brand"].tolist()
 
 
 def brand_choice(column, key: str) -> str:
@@ -54,13 +56,13 @@ def products_page() -> None:
     left, middle, right = st.columns(3)
     category = left.selectbox("Category", [EVERY_CATEGORY, *reports.categories()])
     measure = middle.selectbox("Measure", list(MEASURES))
-    only_mine = right.selectbox("Products from", ["Every company", st.session_state.owner])
+    only_mine = right.selectbox("Products from", ["Every brand", "Your brands"])
     column, number = MEASURES[measure]
 
     rows = mark_owner(reports.products())
     if category != EVERY_CATEGORY:
         rows = rows[rows["category"] == category]
-    if only_mine != "Every company":
+    if only_mine != "Every brand":
         rows = rows[rows["group"] == charts.MINE]
     rows = rows.assign(change=rows[column] - rows[f"{column}_last_year"])
     compared, new = rows[~rows["is_new"]], rows[rows["is_new"]]
@@ -422,6 +424,8 @@ def reviews_page() -> None:
         )
 
 
+ASK = "Ask Finny!"
+FINNY = ":material/forum:"
 SUGGESTIONS = [
     "Which countries are growing the fastest?",
     "What do people dislike about Corvane shampoo?",
@@ -449,7 +453,7 @@ CHAT_STYLE = """<style>
     width: fit-content; padding-left: 0; background: none; opacity: 0.75;
 }
 .st-key-welcome { padding-top: 14vh; }
-.st-key-welcome h2, .st-key-welcome [data-testid="stCaptionContainer"] p {
+.st-key-welcome h1, .st-key-welcome [data-testid="stMarkdownContainer"] > p {
     text-align: center; width: 100%;
 }
 .st-key-welcome button { border-radius: 1.4rem; }
@@ -461,21 +465,27 @@ def ask_page() -> None:
     chat = st.session_state.setdefault("chat", [])
     if chat:
         st.sidebar.button("New chat", icon=":material/edit_square:", on_click=chat.clear)
-    typed = st.chat_input("Ask about brands, countries, products, prices or reviews", max_chars=300)
+    typed = st.chat_input(
+        "Ask Finny about brands, countries, products, prices or reviews", max_chars=300
+    )
     question = (typed or st.session_state.pop("suggested", "") or "").strip()
+    # The welcome has its own place on the page. Otherwise the first question would take its place,
+    # and Streamlit would show the old buttons inside the bubble until the answer is ready.
+    place = st.empty()
     if not chat and not question:
-        welcome()
+        with place:
+            welcome()
         return
     for number, turn in enumerate(chat):
         show_turn(number, turn)
     if question:
         bubble(len(chat), question)
-        with st.spinner("Thinking"):
+        with st.spinner("Finny is thinking"):
             chat.append(respond(question, chat))
         # Draw everything again, so that the new answer gets its place in the conversation.
         st.rerun()
     if any(turn.get("reply") and not turn["reply"].message for turn in chat):
-        st.caption("It makes mistakes. Open the query or the reviews to check an answer.")
+        st.caption("Finny makes mistakes. Open the query or the reviews to check an answer.")
 
 
 def welcome() -> None:
@@ -483,24 +493,31 @@ def welcome() -> None:
         st.session_state.suggested = text
 
     with st.container(key="welcome", horizontal_alignment="center"):
-        st.header("What would you like to know?", anchor=False)
+        st.title(ASK, anchor=False)
+        st.markdown("Hi, I'm Finny. What would you like to know about the market?")
         for text in SUGGESTIONS:
             st.button(text, on_click=suggest, args=(text,))
-        st.caption(
-            "A small AI model on this PC answers. It got 21 of 30 test questions right, so check "
-            "what matters."
-        )
 
 
 def respond(question: str, chat: list[dict]) -> dict:
     turn = {"question": question}
     try:
         names, _, _ = answer.load()
-        earlier = next(
-            (t["meant"] for t in reversed(chat) if t.get("reply") and t["reply"].parts), None
-        )
-        turn["meant"] = answer.follow_up(question, earlier, names)
-        turn["reply"] = answer.answer(turn["meant"])
+        earlier = next((t for t in reversed(chat) if t.get("reply") and t["reply"].parts), {})
+        if more := answer.others(question, earlier.get("reply")):
+            turn["continues"] = bool(more.parts)
+            turn["meant"] = earlier["meant"] if more.parts else question
+            turn["reply"] = more
+        else:
+            turn["meant"] = (
+                answer.compared(question, earlier.get("reply"), names)
+                or answer.with_breakdown(question, earlier.get("reply"), names)
+                or answer.with_measure(question, earlier.get("reply"), names)
+                or answer.follow_up(question, earlier.get("meant"), names)
+            )
+            if turn["meant"] == answer.with_full_places(question):
+                turn["meant"] = answer.with_subject(question, earlier.get("reply"), names)
+            turn["reply"] = answer.answer(turn["meant"])
     except OSError:
         turn["error"] = (
             "The assistant is not running. Start it with: "
@@ -526,10 +543,13 @@ def show_turn(number: int, turn: dict) -> None:
             st.error(turn["error"])
             return
         if turn["meant"] != turn["question"]:
-            st.caption(f"Understood as: {plain(turn['meant'])}")
+            start = "The others for" if turn.get("continues") else "Understood as"
+            st.caption(f"{start}: {plain(turn['meant'])}")
         reply = turn["reply"]
         if reply.message:
             st.markdown(plain(reply.message))
+        if reply.note:
+            st.caption(plain(reply.note))
         if reply.figures:
             show_figures(reply.figures)
         if reply.found:
@@ -546,7 +566,9 @@ def show_figures(figures) -> None:
         for name in frame.columns:
             if frame[name].map(lambda value: isinstance(value, Decimal)).any():
                 frame[name] = frame[name].astype(float)
-        if len(frame) == 1 and len(frame.columns) <= 4:
+        # Big figures cut off a long name, such as a product's.
+        fits = all(len(str(value)) <= 16 for value in frame.iloc[0] if isinstance(value, str))
+        if len(frame) == 1 and len(frame.columns) <= 4 and fits:
             for column, name in zip(st.columns(len(frame.columns)), frame.columns, strict=True):
                 column.metric(heading(name)[0], shown(name, frame[name].iloc[0]))
         else:
@@ -635,6 +657,7 @@ _COLUMNS = {
     "units_last_year": ("Units last year", "localized"),
     "units_growth": ("Unit growth", "percent"),
     "market_share": ("Market share", "percent"),
+    "share_before": ("Share before", "percent"),
     "revenue_share": ("Share this year", "percent"),
     "revenue_share_last_year": ("Share last year", "percent"),
     "unit_share": ("Share this year", "percent"),
@@ -647,6 +670,7 @@ _COLUMNS = {
     "return_rate": ("Return rate", "percent"),
     "old_price": ("Old price", "dollar"),
     "new_price": ("New price", "dollar"),
+    "revenue_before": ("Revenue before", "dollar"),
     "units_before": ("Units before", "localized"),
     "units_after": ("Units after", "localized"),
     "units_change": ("Change in units", "percent"),
@@ -680,18 +704,21 @@ PAGES = {
     "Brand scorecard": (scorecard_page, "scorecard"),
     "Price changes": (price_page, "prices"),
     "Reviews": (reviews_page, "reviews"),
-    "Ask a question": (ask_page, "ask"),
+    ASK: (ask_page, "ask"),
 }
 
 
 def main() -> None:
     st.set_page_config("Finny Market Insights", layout="wide")
     page = st.navigation(
-        [st.Page(run, title=title, url_path=path) for title, (run, path) in PAGES.items()]
+        [
+            st.Page(run, title=title, url_path=path, icon=FINNY if title == ASK else None)
+            for title, (run, path) in PAGES.items()
+        ]
     )
     try:
-        owners = sorted(reports.brands()["owner"].unique())
-        st.sidebar.selectbox("Your company", owners, key="owner")
+        st.sidebar.markdown(f"**{COMPANY}**")
+        st.sidebar.caption(f"Your brands: {', '.join(my_brands())}")
         st.sidebar.caption(
             f"Complete up to {day(reports.report_date())}, the last finished day of the simulated "
             "market. The brands and figures are not real."

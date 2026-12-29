@@ -1,5 +1,6 @@
 """The assistant. The marked tests need Postgres, or Postgres and the models."""
 
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
@@ -40,6 +41,13 @@ def test_valid_but_wrong_queries_are_noticed():
     assert "LIMIT" in sql.check(ask, "SELECT brand FROM t LIMIT 1", [])
     assert "Tindrel" in sql.check(ask, "SELECT 1 FROM t WHERE brand = 'Tindrel'", ["Tindrel"])
     assert sql.check("Which brand is best?", "SELECT brand FROM t LIMIT 1", []) is None
+    whole = "SELECT market_share FROM t WHERE brand = 'Corvane'"
+    assert "Shampoo" in sql.check("Share of Corvane shampoo?", whole, [], ["Corvane", "Shampoo"])
+    assert sql.check("Share of Corvane?", whole, [], ["Corvane"]) is None
+    for ask in ("what brands were doing bad in india", "List the brands", "What countries grew?"):
+        assert "LIMIT" in sql.check(ask, "SELECT brand FROM t LIMIT 1", [])
+    for ask in ("What brand is best?", "Which brand sells in the most countries?"):
+        assert sql.check(ask, "SELECT brand FROM t LIMIT 1", []) is None
 
 
 def test_names_are_found_in_a_question():
@@ -85,11 +93,337 @@ def test_a_short_follow_up_reuses_the_question_before_it():
     assert follow("Which brand is best?", earlier, NAMES) == "Which brand is best?"
 
 
+def test_a_follow_up_can_add_a_place_or_category():
+    follow = answer.follow_up
+    best = "which shampoo is best selling"
+    assert follow("What about Germany?", best, NAMES) == f"{best} in Germany?"
+    assert (
+        follow("and shampoo?", "Which brand is best?", NAMES) == "Which brand is best in Shampoo?"
+    )
+    for earlier in ("Which country is best?", "What is its share, and what do people say?"):
+        assert follow("What about Germany?", earlier, NAMES) == "What about Germany?"
+
+
+def test_it_keeps_the_subject_of_the_question_before():
+    follow = answer.follow_up
+    share = "what is the market share of corvane shampoo globally"
+    local = "what is the market share of corvane shampoo in Germany?"
+    for text in ("how is it in germany", "in Germany?", "and what about in germany?"):
+        assert follow(text, share, NAMES) == local
+    assert follow("how is it in the US", local, NAMES) == local.replace("Germany", "United States")
+    assert follow("and globally?", local, NAMES) == "what is the market share of corvane shampoo?"
+    assert follow("how is it doing in germany", share, NAMES) == local
+    for text in ("how is Tindrel doing", "how is Germany doing?"):
+        assert follow(text, local, NAMES) == text
+    # These ask something of their own.
+    for text in ("what is its rating in germany", "Which brand is biggest in Germany?"):
+        assert follow(text, share, NAMES) == text
+
+    def after(earlier, text, row=()):
+        figures = sql.Answer("", [], [row] if row else [])
+        return answer.with_subject(text, answer.Reply(earlier, figures), NAMES)
+
+    assert after(share, "what is its rating") == "what is Corvane's rating"
+    assert after("Which brand is best?", "why do people like it?", ("Tindrel", 1)) == (
+        "why do people like Tindrel?"
+    )
+    assert after("Which brand leads in Germany?", "what is its rating", ("Tindrel", 1)) == (
+        "what is Tindrel's rating"
+    )
+    product = "Corvane Repair Shampoo 400ml"
+    assert after("Which product is best?", "how much did it grow", (product, 1)) == (
+        f"how much did {product} grow"
+    )
+    assert after("Sales in Germany?", "what is its biggest brand") == (
+        "what is Germany's biggest brand"
+    )
+    assert after(share, "Is Tindrel better than it?") == "Is Tindrel better than it?"
+
+
+def test_it_is_compared_with_what_came_before():
+    def after(earlier, text, row=()):
+        figures = sql.Answer("", [], [row] if row else [])
+        return answer.compared(text, answer.Reply(earlier, figures), NAMES)
+
+    germany = "how is germany performing"
+    assert after(germany, "compare it with the US") == "Compare Germany and United States"
+    best = "Which country is growing the fastest?"
+    assert after(best, "compare with Germany", ("United States", 1)) == (
+        "Compare United States and Germany"
+    )
+    # A comparison is of whole countries, so a question about shampoo is asked again instead.
+    shampoo = "Which brand sells the most shampoo in Germany?"
+    assert after(shampoo, "compare it with the US") == shampoo.replace("Germany", "United States")
+    assert after(germany, "compare it with Tindrel") is None
+    assert after(germany, "What about the US?") is None
+
+
+def test_the_last_months_are_compared_with_the_months_before(monkeypatch):
+    def run(query):
+        return sql.Answer(query, [], [(date(2025, 1, 1),)] if "min(" in query else [])
+
+    monkeypatch.setattr(sql, "run", run)
+    today = date(2026, 10, 7)
+
+    def ask(text, today=today):
+        return answer._months(text, NAMES, today)
+
+    asked = "how did all brands perform last 3 months compared to the 3 months prior to that"
+    reply = ask(asked)
+    # October has only begun, so it must not be compared with whole months.
+    assert reply.note.startswith("July to September 2026 compared with April to June 2026.")
+    assert "October isn't over" in reply.note
+    query = reply.figures.query
+    assert "'2026-07-01' AND period_start < '2026-10-01'" in query and "GROUP BY brand" in query
+    assert ask(asked, date(2026, 10, 31)).note == (
+        "August to October 2026 compared with May to July 2026."
+    )
+    assert ask("How did Corvane do last month vs the month before?").note.startswith(
+        "September 2026 compared with August 2026."
+    )
+    assert ask("Compare the last two months with the same months last year").note.startswith(
+        "August to September 2026 compared with August to September 2025."
+    )
+    assert ask("Compare last quarter with the one before", date(2026, 11, 5)).note == (
+        "July to September 2026 compared with April to June 2026."
+    )
+    assert ask("How did brands do in the last 6 months compared with before?").note.startswith(
+        "April to September 2026 compared with October 2025 to March 2026."
+    )
+    assert "too far back" in ask("Compare brands in the last 12 months with before").message
+    assert ask("How did products perform in the last 3 months?").message
+    local = ask("How did brands in Germany perform in the last 3 months?").figures.query
+    assert "FROM mart_country_months" in local and "country IN ('Germany')" in local
+    assert "sum(units)" in ask("How many units were sold in the last 3 months?").figures.query
+    worst = ask("which brands did badly in the last 3 months").figures.query
+    assert worst.endswith("ORDER BY revenue_change ASC NULLS LAST")
+    best = ask("which brand sold best last month").figures.query
+    assert best.endswith("ORDER BY revenue DESC NULLS LAST")
+    assert "real date" in sql.check("Reviews?", "SELECT 1 FROM t WHERE a > NOW()", [])
+    assert ask("What do reviews of the last 3 months say?") is None
+    assert ask("Which prices changed last month?") is None
+    assert ask("Which brand is growing the fastest?") is None
+    assert "dates" in sql.check("Units in the last 3 months?", "SELECT sum(units) FROM t", [])
+    launched = "SELECT sum(units) FROM t WHERE launch_date > '2026-07-01'"
+    assert "dates" in sql.check("Units in the last 3 months?", launched, [])
+    assert sql.check("Units launched in the last 3 months?", launched, []) is None
+
+    follow = answer.follow_up
+    assert follow("what about the last 3 months?", "how did corvane perform", NAMES) == (
+        "how did corvane perform in the last 3 months?"
+    )
+
+
+def test_named_months_are_compared(monkeypatch):
+    def run(query):
+        return sql.Answer(query, [], [(date(2025, 1, 1),)] if "min(" in query else [])
+
+    monkeypatch.setattr(sql, "run", run)
+
+    def ask(text):
+        return answer._months(text, NAMES, date(2026, 10, 7))
+
+    asked = "how did corvane perform in germany in july 2026 compared to june 2026"
+    reply = ask(asked)
+    assert reply.note == "July 2026 compared with June 2026."
+    assert "brand IN ('Corvane') AND country IN ('Germany')" in reply.figures.query
+    share = ask(f"{asked} for market share").figures.query
+    # The other brands are needed for the total, so only the end of the query picks the brand.
+    inner, outer = share.split("AS shares")
+    assert "Corvane" not in inner and "Corvane" in outer and "country IN ('Germany')" in inner
+    assert ask("June vs July for Corvane").note == "July 2026 compared with June 2026."
+    assert ask("Corvane in Germany in December?").note.startswith("December 2025 compared with Nov")
+    assert ask("Corvane in Germany in July 2026 vs last year").note == (
+        "July 2026 compared with July 2025."
+    )
+    assert "fair" in ask("Compare October and September for Corvane").note
+    assert "data ends" in ask("Compare December 2026 and July 2026 for Corvane").message
+    assert "two months" in ask("Compare May 2026, June and July for Corvane").message
+    assert ask("What may Corvane do in Germany?") is None
+    assert ask("What was Corvane's share of shampoo in March 2026?") is None
+
+
+def test_a_measure_alone_is_about_the_question_before():
+    def after(earlier, text, row=()):
+        figures = sql.Answer("", [], [row] if row else [])
+        return answer.with_measure(text, answer.Reply(earlier, figures), NAMES)
+
+    asked = "how did corvane perform in germany in july 2026 compared to june 2026"
+    assert after(asked, "market share") == f"{asked} for market share"
+    assert after(f"{asked} for market share", "and units?") == f"{asked} for units"
+    assert after("How is Corvane doing in Germany?", "revenue growth") == (
+        "What is the revenue growth of Corvane in Germany?"
+    )
+    assert after("How is Corvane doing in Germany?", "market share") == (
+        "What is the market share of Corvane in Germany?"
+    )
+    assert after("Which brand is best?", "what about its rating", ("Tindrel", 1)) == (
+        "What is the rating of Tindrel?"
+    )
+    assert after("How is Germany doing?", "Which brand is best?") is None
+
+
+def test_a_follow_up_about_figures_can_be_said_in_any_way():
+    def after(earlier, text, row=()):
+        figures = sql.Answer("", [], [row] if row else [])
+        return answer.with_measure(text, answer.Reply(earlier, figures), NAMES)
+
+    both = "What is the market share and revenue growth of Corvane?"
+    for text in (
+        "with respect to market share and revenue growth",
+        "in terms of market share and growth",
+        "I meant the market share and also the revenue growth",
+        "can you show me its market share and revenue growth please",
+    ):
+        assert after("how is Corvane doing", text) == both
+    assert after("how is Corvane doing", "market share in Germany?") == (
+        "What is the market share of Corvane in Germany?"
+    )
+    product = "Corvane Repair Shampoo 400ml"
+    assert after("Which product sold most?", "revenue growth", (product, 9)) == (
+        f"What is the revenue growth of {product}?"
+    )
+    for text in ("Which brand has the best rating?", "Total revenue?", "Tindrel's market share?"):
+        assert after("how is Corvane doing", text) is None
+
+
+def test_an_answer_can_be_broken_down():
+    def after(earlier, text):
+        return answer.with_breakdown(text, answer.Reply(earlier), NAMES)
+
+    assert after("how is shampoo doing", "break it down by brand") == (
+        "How is each brand Shampoo doing?"
+    )
+    assert after("What is the revenue of Corvane in Germany?", "and per country?") == (
+        "What is the revenue of Corvane by country?"
+    )
+    assert after("how is shampoo doing", "Which sells most by country?") is None
+
+
+def test_figures_of_a_name_need_no_model(monkeypatch):
+    monkeypatch.setattr(sql, "run", lambda query: sql.Answer(query))
+
+    def ask(text):
+        reply = answer._look_up(text, NAMES)
+        return reply and (reply.message or reply.figures.query)
+
+    assert "revenue, revenue_growth, market_share" in ask("how is Corvane doing")
+    query = ask("What is the market share and revenue growth of Corvane?")
+    assert query.startswith("SELECT brand, market_share, share_change_points, revenue_growth FROM")
+    # Its total needs the other brands, so only the end of the query picks this one.
+    inner, outer = ask("market share of Corvane in Germany").split("AS sales")
+    assert "Corvane" not in inner and "Corvane" in outer and "'Germany'" in inner
+    assert "mart_product_yoy" in ask("Revenue growth of Corvane Repair Shampoo 400ml?")
+    assert ask("rating of Corvane in Germany") == "I don't have the rating of Corvane in Germany."
+    assert "of what?" in ask("with respect to market share")
+    assert "top_brand FROM mart_country_scorecard" in ask("What is the top brand in Germany?")
+    by_country = ask("How is Corvane Shampoo by country doing?")
+    assert "GROUP BY country, brand" in by_country and "category IN ('Shampoo')" in by_country
+    for text in (
+        "Corvane's rating last year",
+        "Corvane's revenue in 2025",
+        "Which brand has the best rating in Germany?",
+        "How is Corvane doing compared with Tindrel?",
+        "What do people think of Corvane?",
+    ):
+        assert ask(text) is None, text
+
+
+def test_two_names_are_put_side_by_side(monkeypatch):
+    monkeypatch.setattr(sql, "run", lambda query: sql.Answer(query))
+    query = answer._comparison("Tindrel vs Corvane", NAMES).query
+    assert "FROM mart_brand_scorecard WHERE brand IN ('Tindrel', 'Corvane')" in query
+    for text in (
+        "Compare Tindrel's rating with last year",
+        "Compare Tindrel and Corvane in shampoo",
+        "Compare what people say about Tindrel and Corvane",
+        "Compare products in Germany and the United States",
+        "Tindrel and Corvane",
+    ):
+        assert answer._comparison(text, NAMES) is None
+
+
+def test_it_is_compared_with_another_year(monkeypatch):
+    monkeypatch.setattr(sql, "run", lambda query: sql.Answer(query))
+
+    def after(earlier, text, row=()):
+        figures = sql.Answer("", [], [row] if row else [])
+        return answer.compared(text, answer.Reply(earlier, figures), NAMES)
+
+    both = "Compare Germany this year with last year"
+    for text in (
+        "compare it with this year",
+        "how does that compare to last year?",
+        "vs last year",
+    ):
+        assert after("how has germany performed last year", text) == both
+    assert after("Which country is best?", "compare it with last year", ("Germany", 1)) == both
+    assert after("How much shampoo was sold last year?", "compare it with this year") == (
+        "How much shampoo was sold this year?"
+    )
+    for text in (both, "compare Germany with last year"):
+        query = answer._comparison(text, NAMES).query
+        assert "revenue_last_year, revenue," in query and "('Germany')" in query
+    # One figure is asked for, so the model looks it up.
+    assert answer._comparison("Compare Tindrel's return rate with last year.", NAMES) is None
+
+    follow = answer.follow_up
+    assert follow("what about this year?", "Sales in Germany last year?", NAMES) == (
+        "Sales in Germany this year?"
+    )
+    assert (
+        follow("and last year", "Which brand is best?", NAMES) == "Which brand is best last year?"
+    )
+
+
+def test_the_others_continue_the_list(monkeypatch):
+    monkeypatch.setattr(sql, "run", lambda query: sql.Answer(query, ["brand"], [("Tindrel",)]))
+
+    def after(query, text="what about others", rows=1):
+        figures = sql.Answer(query, ["brand"], [("Corvane",)] * rows)
+        return answer.others(text, answer.Reply("Which?", figures))
+
+    top = "SELECT brand FROM t ORDER BY units DESC NULLS LAST LIMIT 1"
+    for text in ("What about others?", "and the rest", "show more", "who else?", "other brands"):
+        assert after(top, text).figures.query.endswith("LAST LIMIT 10 OFFSET 1")
+    again = after(top).figures.query
+    assert after(again).figures.query.endswith("LIMIT 10 OFFSET 11")
+    one = after("SELECT rating FROM mart_brand_scorecard WHERE brand = 'Corvane'").figures.query
+    assert one.startswith("SELECT brand, rating") and "brand <> 'Corvane'" in one
+    assert after("SELECT sum(units) FROM t").message == answer.NO_LIST
+    assert "whole list" in after("SELECT brand FROM t", rows=5).message
+    assert after(top, "What about Tindrel?") is None
+    assert answer.others("what about others", None) is None
+
+
 def test_small_talk_is_not_a_question():
     for text in ("hellow", "Hello!", "hi there", "hey"):
         assert answer.answer(text).message.startswith("Hello!")
     assert "welcome" in answer.answer("Thanks!").message
+    assert answer.answer("hi Finny").message.startswith("Hello! I'm Finny")
+    assert answer.answer("Who are you?").message.startswith("I'm Finny")
     assert answer.small_talk("Which brand is best?") == ""
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "what type of questions can you answer",
+        "What kinds of questions can I ask you?",
+        "What are the questions you can answer?",
+        "What can you help me with?",
+        "How can you help?",
+        "help",
+    ],
+)
+def test_asking_for_help_is_answered(text):
+    assert answer.answer(text).message == answer.CAN_DO
+
+
+def test_market_questions_are_not_taken_for_small_talk():
+    for name in ("questions.yml", "practice.yml"):
+        for entry in yaml.safe_load((FOLDER / name).read_text(encoding="utf-8")):
+            assert answer.small_talk(entry["question"]) == ""
 
 
 @pytest.mark.parametrize(
@@ -184,6 +518,20 @@ def test_places_get_figures_and_reviews_of_their_own():
     reply = answer.answer("What do people in the UK complain about?")
     assert {r["country"] for r in reply.found.reviews} == {"United Kingdom"}
     assert "can't split" in answer.answer("Which product sells best in Germany?").message
+
+
+@pytest.mark.assistant
+def test_doing_badly_is_about_growth_and_not_size():
+    figures = answer.answer("what brands were doing bad in india").figures
+    assert len(figures.rows) > 1 and "revenue_growth" in figures.columns
+    growth = [row[figures.columns.index("revenue_growth")] for row in figures.rows]
+    assert growth == sorted(growth)
+
+
+@pytest.mark.assistant
+def test_a_measure_of_nothing_is_asked_back():
+    reply = answer.answer("revenue growth")
+    assert "revenue growth of what?" in reply.message and not reply.figures
 
 
 @pytest.mark.assistant

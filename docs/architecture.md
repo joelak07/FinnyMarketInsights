@@ -15,7 +15,7 @@ The analyst works for one brand owner and compares its brands with competitors a
 | Which brands are doing better overall? | Share, growth, price level, rating and return rate, side by side | `mart_brand_scorecard` |
 | Did a price change help or hurt? | Units and revenue before and after, against the rest of the category | `mart_price_impact` |
 | What do customers praise or complain about? | Reviews and average rating by theme | `mart_review_themes` |
-| Which countries and regions are doing better, and which brands win there? | Revenue, growth and brand share by place | `mart_country_scorecard`, `mart_region_scorecard`, `mart_country_brands` |
+| Which countries and regions are doing better, and which brands win there? | Revenue, growth and brand share by place | `mart_country_scorecard`, `mart_region_scorecard`, `mart_country_brands`, `mart_country_months` |
 
 The scorecard shows each measure separately. A single “best brand” score would hide the trade-offs an analyst has to explain.
 

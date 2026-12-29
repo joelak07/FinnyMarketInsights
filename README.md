@@ -125,7 +125,7 @@ Open http://127.0.0.1:8501. Each page answers one of the analyst's questions:
 | Price changes | Did a price change help or hurt? |
 | Reviews | What do customers praise or complain about? |
 
-Choose your company in the sidebar, and its brands are shown in blue. The dashboard only needs
+You are an analyst at Castellan Brands, and its brands are shown in blue. The dashboard only needs
 Postgres, so Airflow can be stopped. Its database account can read the answer tables and nothing
 else. The same tables can be queried directly, in the `marts` schema:
 
@@ -133,9 +133,9 @@ else. The same tables can be queried directly, in the `marts` schema:
 docker compose exec postgres psql -U finny -c "select brand, market_share, share_change_points, revenue_growth, rating from marts.mart_brand_scorecard order by share_change_points"
 ```
 
-## Ask a question
+## Ask Finny
 
-The dashboard's last page answers questions such as "How much market share did Avelisse lose, and
+The dashboard's last page, **Ask Finny!**, answers questions such as "How much market share did Avelisse lose, and
 what do its customers complain about?" Start it once the reports are built, with Airflow stopped:
 
 ```

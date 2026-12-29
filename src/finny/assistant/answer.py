@@ -11,13 +11,14 @@ import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
 
 import yaml
 
-from finny.assistant import ollama, reviews, sql
+from finny.assistant import measures, months, ollama, reviews, sql
+from finny.assistant.months import RECENT, YEAR
 
 STARS = {"negative": "low", "positive": "high", "any": "any"}
 EXAMPLES_SHOWN = 4
@@ -43,15 +44,118 @@ CAN_DO = (
     '"What do people dislike about Corvane shampoo?"'
 )
 SMALL_TALK = {
-    r"(hel+o+w*|hal+o+|hi+|hey+|yo|good (morning|afternoon|evening))( there| again)?": (
-        f"Hello! {CAN_DO}"
+    r"(hel+o+w*|hal+o+|hi+|hey+|yo|good (morning|afternoon|evening))( there| again)?( finny)?": (
+        f"Hello! I'm Finny. {CAN_DO}"
     ),
-    r"(many )?(thanks|thank you|thx|cheers)( a lot| so much| very much)?": (
+    r"(many )?(thanks|thank you|thx|cheers)( a lot| so much| very much)?( finny)?": (
         "You're welcome! Ask me anything else about the market."
     ),
-    r"(good)?bye|see you( later)?|good night": "Goodbye!",
-    r"help|who are you|what are you|what can (you|i) (do|ask)( you)?": CAN_DO,
+    r"((good)?bye|see you( later)?|good night)( finny)?": "Goodbye!",
+    r"(who|what) (are you|is finny)|whats your name": f"I'm Finny, your market assistant. {CAN_DO}",
+    r"help( me)?|how (can|do) (you help( me)?|i use (you|this))": CAN_DO,
+    r"what (can|could|should|do) (you|i) (do|ask|answer|know|help)( you| me)?( (about|with))?": (
+        CAN_DO
+    ),
+    # "What type of questions can you answer" and "what are the questions I can ask you"
+    r"(what|which)( are)?( the)?( (type|kind|sort)s?( of)?)? (questions?|things|topics) "
+    r"((can|could|should|do) (you|i)|(you|i) (can|could|should)) "
+    r"(ask|answer|do|know)( you)?( about)?": (CAN_DO),
 }
+
+# "What about others?", "and the rest" or "show more", after an answer.
+MORE = re.compile(
+    r"((and|ok|so) )?((what|how) about |show( me)? |list |which |any |what are )?(all )?(the )?"
+    r"(others?|other (ones|brands|products|companies|categories|countries|regions)|rest|more"
+    r"|next( ones?)?)|(and )?(who|what|which) else|whats next"
+)
+MORE_ROWS = 10
+# The tables with one row for each name, so that a figure of one can be shown for all the others.
+ONE_ROW_EACH = {
+    "mart_brand_scorecard": "brand",
+    "mart_country_scorecard": "country",
+    "mart_region_scorecard": "region",
+}
+# "How is it in India" has only these words and a name, so it has no question of its own.
+FILLER = set(
+    "how what about is was are were does do did it that they them this the and but in for of look "
+    "looking doing going there then same show me tell so ok only just s".split()
+)
+WORLDWIDE = re.compile(
+    r",?\s*\b(globally|worldwide|(in|across) the (whole )?world|overall)\b", re.I
+)
+COMPARE = re.compile(r"\b(compare[ds]?|comparison|versus|vs|against|difference between)\b", re.I)
+# What a comparison shows, side by side.
+COMPARED = {
+    "brand": "revenue, revenue_growth, market_share, share_change_points, rating, return_rate",
+    "country": "revenue, revenue_growth, units, rating, return_rate, top_brand",
+    "region": "revenue, revenue_growth, units, rating, return_rate, top_brand",
+}
+# What a comparison with last year shows. The tables hold more about last year for brands.
+YEARS_COMPARED = {
+    "brand": "revenue_last_year, revenue, revenue_growth, rating_last_year, rating, "
+    "return_rate_last_year, return_rate",
+    "country": "revenue_last_year, revenue, revenue_growth, units_growth",
+    "region": "revenue_last_year, revenue, revenue_growth, units_growth",
+}
+# Any other word, such as "rating", asks for a figure of its own, which the model looks up.
+YEAR_WORDS = set(
+    "compare compared comparison versus vs against difference between how does do did is it s the "
+    "this last previous prior year before with to and performance sales in for of".split()
+)
+# With one of these, the question is about sales in those months, which are looked up without the
+# model: it gets their dates wrong.
+CHANGED = re.compile(
+    r"\b(compare[ds]?|comparison|versus|vs|against|prior|before|preceding|earlier|perform\w*"
+    r"|sell|sells|selling|sold|sales|units|revenue|bad|badly|worst|poorly|well|best|top"
+    r"|doing|grow\w*|grew|chang\w*|trend\w*|develop\w*|declin\w*|fell|dropp?\w*)\b",
+    re.IGNORECASE,
+)
+BY_SIZE = re.compile(r"\b(sell|sells|selling|sold|sales|units|revenue|best|top)\b", re.IGNORECASE)
+OVER_TIME = re.compile(
+    r"\b(compare[ds]?|versus|vs|against|before|prior|grow\w*|grew|chang\w*|trend\w*|perform\w*)\b",
+    re.IGNORECASE,
+)
+WORST_FIRST = re.compile(
+    r"\b(bad|badly|worst|poorly|declin\w*|fell|dropp?\w*|lost|losing|shr[aiu]nk\w*|slowest)\b", re.I
+)
+ONLY_BRANDS_BY_MONTH = (
+    "By month, I only have the revenue, units and market share of brands and categories. For "
+    'example: "How did the brands do in the last 3 months compared with the 3 months before?"'
+)
+# Around the names and figures, these add nothing: "with respect to its market share, please".
+AROUND = FILLER | set(
+    "with respect terms regarding about based on give please can could you i see want know also "
+    "too s its their of each all every brand brands performance perform performed performing "
+    "well far now current currently year overall whole numbers figures to as per much many "
+    "has have been".split()
+)
+# With one of these, a message is a question of its own and not about the one before.
+OWN_QUESTION = re.compile(
+    r"\b(which|who|brands?|products?|compan\w+|categor\w+|countr\w+|regions?|total|market|world"
+    r"|reviews?|customers?|people|buyers|prices?|highest|lowest|most|least|best|worst|top)\b",
+    re.IGNORECASE,
+)
+ABOUT_THE_MARKET = re.compile(
+    r"\b(brand|product|compan|categor|countr|region|world|market|price|review|theme|subject|launch"
+    r"|sold|sell|unit|revenue|sales|total|cheap|expensive|owner|return|rating|share)",
+    re.IGNORECASE,
+)
+UNCLEAR = (
+    "I'm not sure what this is about. Name a brand, product, category or country, such as "
+    '"How is Corvane doing in India?"'
+)
+OF_WHAT = (
+    "The {0} of what? Name a brand, category or country, such as "
+    '"What is the {0} of Corvane in India?"'
+)
+NOT_BOTH = (
+    "I'm not sure what to compare. Name two brands, two countries or two regions, such as "
+    '"Compare Canada and India", or one and a year, such as "Compare Canada with last year".'
+)
+NO_LIST = (
+    "The last answer wasn't part of a list, so I don't know which others you mean. Name one, such "
+    'as "What about Tindrel?", or ask for a list, such as "Which brands are growing?"'
+)
 
 CAN_COMPARE = "I can compare brands, companies, categories, products, countries and regions."
 # Things the answer tables don't hold. Without this list, the model picks another column and gives
@@ -94,8 +198,8 @@ NOT_BY_PLACE = re.compile(
     r"\b(products?|price (change|rise|cut|increase)s?|launch(es|ed)?|months?|monthly)\b", re.I
 )
 NO_SUCH_SPLIT = (
-    "I can't split products, price changes or months by country or region. For a place, I can tell "
-    "you about its brands, categories, revenue, growth, ratings and reviews."
+    "I can't split products or price changes by country or region. For a place, I can tell you "
+    "about its brands, categories, revenue, growth, ratings and reviews, and compare two months."
 )
 
 SUMMARY = """Answer the question from the numbered reviews, in one to three short statements.
@@ -148,6 +252,7 @@ class Reply:
     filter: reviews.Filter | None = None
     found: reviews.Found | None = None
     summary: str = ""
+    note: str = ""  # What the figures cover, when the question left that open.
     message: str = ""  # Instead of an answer, when it wasn't a question about the market.
     parts: list[Part] = field(default_factory=list)
 
@@ -287,7 +392,20 @@ def _figures(question, ranked, table, names, known, today) -> sql.Answer:
     shown = [(_with_names(e.question, names), e.query) for e in close]
     known_names = [*names.brands, *names.places]
     not_named = [name for name in known_names if name.lower() not in question.lower()]
-    return sql.ask(_with_names(question, names), known[table], today, shown, not_named)
+    about = mentioned(question, names)
+    # A product's name already says its brand and category.
+    named = [] if about.product_id else [about.brand, about.category]
+    named = [name for name in (*named, *_places(question, names)) if name]
+    text = _with_names(question, names)
+    if asked := RECENT.search(question):
+        # The model can't count back from today, and Postgres only knows the PC's clock.
+        count, end, _ = months.window(asked, today)
+        start, stop = months.first_day(end - count), months.first_day(end) - timedelta(days=1)
+        text += f"\nThe dates to filter on: BETWEEN '{start}' AND '{stop}'"
+        named.append(f"{start}")
+    elif len(month := months.named(question, today)) == 1 and re.search(r"\b20\d\d\b", question):
+        named.append(f"{months.first_day(month[0])}")
+    return sql.ask(text, known[table], today, shown, not_named, named)
 
 
 def _from_figures(figures: sql.Answer | None, names: Names) -> reviews.Filter:
@@ -377,7 +495,10 @@ def understand(question: str, names: Names) -> list[Part]:
             # Only these tables know places, and the others would answer for the whole world.
             local = bool(ABOUT_PLACES.search(text) or _places(text, names))
             every = {e.kind for _, e in ranked if e.source == "figures"}
-            _, sort = kind(ranked, "figures", PLACE_TABLES if local else every - PLACE_TABLES)
+            tables = PLACE_TABLES if local else every - PLACE_TABLES
+            if mentioned(text, names).category:
+                tables = tables - set(ONE_ROW_EACH)  # These don't know categories.
+            _, sort = kind(ranked, "figures", tables)
         return Part(text, source, opinion(text, sort) if source == "reviews" else sort, ranked)
 
     found = [part(text) for text in parts(question)]
@@ -388,12 +509,69 @@ def understand(question: str, names: Names) -> list[Part]:
     return [first[source] for source in sorted(first)]
 
 
+def _without_names(text: str, names: Names) -> set[str]:
+    """The words that are left when brands, categories and places are taken out."""
+    for name in (*names.brands, *names.categories, *names.places):
+        text = re.sub(rf"\b{re.escape(name)}(s|es)?\b", " ", text, flags=re.IGNORECASE)
+    return set(re.findall(r"[a-z]+", text.lower()))
+
+
+def with_subject(question: str, earlier: Reply | None, names: Names) -> str:
+    """Put a name in the place of "it", so that "its rating" becomes "Corvane's rating"."""
+    pronoun = r"\b(its|their|it|they|them)\b"
+    if not earlier or not re.search(pronoun, question, re.IGNORECASE):
+        return question
+    before = _named(with_full_places(earlier.question), names)
+    if not before.get("brand") and earlier.figures and len(earlier.figures.rows) == 1:
+        # After "Which brand is the biggest in Germany?", "it" is the brand and not Germany.
+        before = _named(" ".join(map(str, earlier.figures.rows[0])), names) or before
+    now = _named(with_full_places(question), names)
+    if earlier.figures and len(earlier.figures.rows) == 1 and not now:
+        row = _subject(" ".join(map(str, earlier.figures.rows[0])), names)
+        before = {"brand": [row.product]} if row.product else before
+    sort = next((kind for kind in ("brand", "country", "region") if before.get(kind)), None)
+    # A brand can be asked about in a new place, but one place can't be inside another.
+    if not sort or len(before[sort]) != 1 or now.get(sort) or (now and sort != "brand"):
+        return question
+    [name] = before[sort]
+    return re.sub(
+        pronoun,
+        lambda said: f"{name}'s" if said[0].lower() in ("its", "their") else name,
+        question,
+        flags=re.IGNORECASE,
+    )
+
+
 def follow_up(question: str, earlier: str | None, names: Names) -> str:
     """Complete "What about Tindrel?" with the question before it, and the new name in it."""
     short = re.match(r"(and|what about|how about|and what about)\b", question.strip(), re.I)
+    question, earlier = with_full_places(question), earlier and with_full_places(earlier)
     new, old = mentioned(question, names), mentioned(earlier or "", names)
-    if not (earlier and short and len(question.split()) <= 7):
+    if not earlier or len(question.split()) > 9:
         return question
+    left = _without_names(WORLDWIDE.sub("", question), names)
+    if WORLDWIDE.search(question) and not left - FILLER:
+        return _worldwide(earlier, names)
+    if recent := RECENT.search(question):
+        left = _without_names(RECENT.sub("", question), names)
+        if not left - FILLER - YEAR_WORDS and not _named(question, names) and not new.category:
+            size = f"{recent[1] or recent[3] or ''} {recent[2] or recent[4]}".strip()
+            asked = f"in the last {size}"
+            if RECENT.search(earlier):
+                return earlier if CHANGED.search(earlier) else question
+            return f"{earlier.rstrip(' ?.')} {asked}?"
+    if not short and _without_names(question, names) - FILLER:
+        return question
+    # "How is Tindrel doing" is a whole question, and "how is it doing in Germany" isn't.
+    whole = re.search(r"\b(do|does|did|doing|look|looking)\b", question, re.IGNORECASE)
+    points_back = re.search(r"\b(it|that|they|them|this|there|same)\b", question, re.IGNORECASE)
+    if not short and whole and not points_back:
+        return question
+    earlier = WORLDWIDE.sub("", earlier) if new.country or new.region else earlier
+    if short and re.fullmatch(
+        rf"{short[0]} (in |for )?({YEAR.pattern})\W*", question.strip(), re.I
+    ):
+        return _other_year(question, earlier) or question
     text, changed = earlier, False
     for now, before in (
         (new.brand, old.brand),
@@ -403,7 +581,359 @@ def follow_up(question: str, earlier: str | None, names: Names) -> str:
         if now and before:
             text = re.sub(re.escape(before), now, text, flags=re.IGNORECASE)
             changed = True
+    # "What about Germany?" can also narrow a question that named no place. Not one with two halves,
+    # because only the second would get the place, and not "Which country", which asks for one.
+    if len(parts(earlier)) == 1:
+        for now, before, asked_for in (
+            (new.category, old.category, r"\bcategor(y|ies)\b"),
+            (new.country or new.region, old.country or old.region, ABOUT_PLACES),
+        ):
+            if now and not before and not re.search(asked_for, earlier):
+                text, changed = f"{text.rstrip(' ?.')} in {now}?", True
     return text if changed else question
+
+
+def _named(text: str, names: Names) -> dict[str, list[str]]:
+    """Every brand, country and region in the text, by kind and in the order they appear."""
+    found: dict[str, list[str]] = defaultdict(list)
+    kinds = dict.fromkeys(names.brands, "brand") | names.places
+    places = {n: re.search(rf"\b{re.escape(n)}\b", text, re.IGNORECASE) for n in kinds}
+    for name in sorted((n for n in kinds if places[n]), key=lambda n: places[n].start()):
+        found[kinds[name]].append(name)
+    return found
+
+
+def compared(question: str, earlier: Reply | None, names: Names) -> str | None:
+    """Complete "Compare it with India" with what the question or answer before was about."""
+    question = with_full_places(question)
+    new = _named(question, names)
+    if not (earlier and COMPARE.search(question)):
+        return None
+    if YEAR.search(question) and not new and not mentioned(question, names).category:
+        return _compared_years(question, earlier, names)
+    if sum(map(len, new.values())) != 1:
+        return None
+    [(sort, [other])] = new.items()
+    before = with_full_places(earlier.question)
+    old = _named(before, names)
+    if mentioned(before, names).category or set(old) - {sort}:
+        # A comparison is of whole brands or places. Ask the same of the other one instead.
+        text = f"What about {other}?"
+        same = follow_up(text, before, names)
+        return None if same == text else same
+    known = old.get(sort)
+    if not known and earlier.figures and len(earlier.figures.rows) == 1:
+        known = _named(" ".join(map(str, earlier.figures.rows[0])), names).get(sort)
+    known = [name for name in known or [] if name != other]
+    return f"Compare {' and '.join([*known, other])}" if known else None
+
+
+def _compared_years(question: str, earlier: Reply, names: Names) -> str | None:
+    """Complete "Compare it with this year" with what the question or answer before was about."""
+    if set(re.findall(r"[a-z]+", question.lower())) - YEAR_WORDS - {"that", "them"}:
+        return None
+    before = with_full_places(earlier.question)
+    named = _named(before, names)
+    if not named and earlier.figures and len(earlier.figures.rows) == 1:
+        named = _named(" ".join(map(str, earlier.figures.rows[0])), names)
+    if len(named) == 1 and earlier.figures and not mentioned(before, names).category:
+        [chosen] = named.values()
+        return f"Compare {' and '.join(chosen)} this year with last year"
+    return _other_year(question, before)
+
+
+def _other_year(question: str, earlier: str) -> str | None:
+    """The question before, about the year that is asked for now."""
+    year = "this year" if re.search(r"\bthis year\b", question, re.IGNORECASE) else "last year"
+    if len(parts(earlier)) > 1:
+        return None
+    if YEAR.search(earlier):
+        return YEAR.sub(year, earlier)
+    return f"{earlier.rstrip(' ?.')} {year}?"
+
+
+def _with_last_year(question: str, names: Names) -> sql.Answer | None:
+    """Brands, countries or regions this year and last year. None if it asks for something else."""
+    named = _named(question, names)
+    left = question
+    for name in (name for chosen in named.values() for name in chosen):
+        left = re.sub(rf"\b{re.escape(name)}\b", " ", left, flags=re.IGNORECASE)
+    if len(named) != 1 or set(re.findall(r"[a-z]+", left.lower())) - YEAR_WORDS:
+        return None
+    [(sort, chosen)] = named.items()
+    return _side_by_side(sort, chosen, YEARS_COMPARED[sort])
+
+
+def _comparison(question: str, names: Names) -> sql.Answer | None:
+    """Two or more brands, countries or regions side by side. None if it asks for something else."""
+    named = _named(question, names)
+    words = set(re.findall(r"[a-z]+", question.lower()))
+    about_reviews = SAYING.search(question) or words & set().union(*OPINION_WORDS.values())
+    if not COMPARE.search(question):
+        return None
+    if YEAR.search(question):
+        return _with_last_year(question, names)
+    if len(named) != 1 or about_reviews:
+        return None
+    [(sort, chosen)] = named.items()
+    if len(chosen) < 2 or mentioned(question, names).category or NOT_BY_PLACE.search(question):
+        return None
+    return _side_by_side(sort, chosen, COMPARED[sort])
+
+
+def _side_by_side(sort: str, chosen: list[str], figures: str) -> sql.Answer:
+    table = next(table for table, column in ONE_ROW_EACH.items() if column == sort)
+    listed = ", ".join("'" + name.replace("'", "''") + "'" for name in chosen)
+    return sql.run(
+        f"SELECT {sort}, {figures} FROM {table} WHERE {sort} IN ({listed}) ORDER BY revenue DESC"
+    )
+
+
+def _worldwide(question: str, names: Names) -> str:
+    """The question without its place, for "and globally?"."""
+    for place in _places(question, names):
+        question = re.sub(rf"\s*\b(in|for) {re.escape(place)}\b", "", question, flags=re.I)
+    return question
+
+
+def _months(question: str, names: Names, today: date) -> Reply | None:
+    """How brands, categories or places did in some months, against the months before those."""
+    named = months.named(question, today)
+    if not named and not RECENT.search(question):
+        return None
+    words = set(re.findall(r"[a-z]+", question.lower()))
+    # The model has tables of its own for reviews and price changes, and those have dates.
+    elsewhere = {"review", "reviews", "complain", "complaints", "price", "prices", "launched"}
+    if SAYING.search(question) or words & elsewhere:
+        return None
+    places = _named(question, names)
+    brands = places.pop("brand", [])
+    local = bool(places or ABOUT_PLACES.search(question))
+    # The model can look up one month of the whole market itself.
+    changed = OVER_TIME if named else CHANGED
+    if not (local or len(named) > 1 or changed.search(question)):
+        if named or "share" not in words:
+            return None
+    about = mentioned(question, names)
+    other = r"\b(products?|compan(y|ies)|owners?|ratings?|returns?|return rates?)\b"
+    if about.product_id or re.search(other, question, re.IGNORECASE):
+        return Reply(question, message=ONLY_BRANDS_BY_MONTH)
+
+    table = "mart_country_months" if local else "mart_brand_share"
+    first = sql.run(f"SELECT min(period_start) FROM {table}")
+    if first.error or not first.rows:
+        return Reply(question, figures=first)
+    try:
+        asked = months.understand(question, today, first.rows[0][0])
+    except months.NotPossible as reason:
+        return Reply(question, message=str(reason))
+
+    chosen = {"brand": brands, "category": [about.category] if about.category else [], **places}
+    place = _place_column(question, places)
+    if "share" in words:
+        now, before = (months.total("revenue", part) for part in (asked.now, asked.before))
+        more = []
+        if words & {"revenue", "sales", "growth"}:
+            more.append("revenue")
+        if "units" in words:
+            more.append("units")
+        units = tuple(months.total("units", part) for part in (asked.now, asked.before))
+        query = months.share_query(table, place, now, before, chosen, more, units)
+        query += _share_order(question)
+    else:
+        by_category = re.search(r"\bcategor(y|ies)\b", question, re.IGNORECASE)
+        sort = place or ("category" if by_category else "brand")
+        if sort == "brand" and not brands and not words & {"brand", "brands"}:
+            sort = "category" if about.category else ""
+        query = months.sales_query(table, [sort] if sort else [], asked, chosen)
+        if sort:
+            # "Which brand sold best" is about size, "how did the brands do" is about change.
+            size = BY_SIZE.search(question) and not OVER_TIME.search(question)
+            by = "units" if "units" in words else "revenue"
+            worst = WORST_FIRST.search(question)
+            by += "" if size and not worst else "_change"
+            query += f"ORDER BY {by} {'ASC' if worst else 'DESC'} NULLS LAST"
+    part = Part(question, "figures", table, [])
+    return Reply(question, figures=sql.run(query), note=asked.note, parts=[part])
+
+
+def _place_column(question: str, places: dict[str, list[str]]) -> str:
+    """The kind of place to list, if the question is about more than one."""
+    for column, words in (("country", r"\bcountr(y|ies)\b"), ("region", r"\bregions?\b")):
+        if len(places.get(column, [])) > 1 or re.search(words, question, re.IGNORECASE):
+            return column
+    return ""
+
+
+def _share_order(question: str) -> str:
+    if WORST_FIRST.search(question):
+        return "ORDER BY share_change_points"
+    return "ORDER BY market_share DESC"
+
+
+def _share_in_a_place(question: str, names: Names) -> Reply | None:
+    """A brand's share of everything sold in a country. The table only has it by category."""
+    places = _named(question, names)
+    brands = places.pop("brand", [])
+    share = re.search(r"\bshares?\b", question, re.IGNORECASE)
+    if not share or not places or mentioned(question, names).category or len(parts(question)) > 1:
+        return None
+    if SAYING.search(question) or not (brands or re.search(r"\bbrands?\b", question, re.I)):
+        return None
+    query = months.share_query(
+        "mart_country_brands",
+        _place_column(question, places),
+        "sum(revenue)",
+        "sum(revenue_last_year)",
+        {"brand": brands, **places},
+    )
+    return Reply(
+        question,
+        figures=sql.run(query + _share_order(question)),
+        note="This year so far, compared with the same dates last year.",
+        parts=[Part(question, "figures", "mart_country_brands", [])],
+    )
+
+
+def _subject(text: str, names: Names) -> measures.Subject:
+    """The brands, places, category or product that a text names."""
+    about = mentioned(text, names)
+    if about.product_id:
+        product = next(n for n, (code, *_) in names.products.items() if code == about.product_id)
+        return measures.Subject(product=product)
+    found = _named(text, names)
+    return measures.Subject(
+        brands=found.get("brand", []),
+        countries=found.get("country", []),
+        regions=found.get("region", []),
+        category=about.category,
+        # Not for "the top brand", which is a figure of a country.
+        every_brand=not found.get("brand")
+        and bool(re.search(r"\bbrands?\b", measures.named(text)[1], re.IGNORECASE)),
+        by=by[1].lower() if (by := re.search(r"\bby (country|region)\b", text, re.I)) else "",
+    )
+
+
+def with_breakdown(question: str, earlier: Reply | None, names: Names) -> str | None:
+    """Complete "break it down by brand" or "and per country?" with what the question was about."""
+    asked = re.search(r"\b(?:by|per|for each|for every)\s+(brand|country|region)\b", question, re.I)
+    if not asked or not earlier or _named(question, names) or mentioned(question, names).category:
+        return None
+    wanted, text = measures.named(question)
+    words = set(re.findall(r"[a-z]+", text.lower()))
+    if words - AROUND - set("by per every break broken down split country region into".split()):
+        return None
+    before = with_full_places(earlier.question)
+    if RECENT.search(before) or months.NAMED.search(before):
+        return None
+    about = _subject(before, names)
+    if about.product or not (about or about.every_brand):
+        return None
+    wanted = wanted or measures.named(before)[0]
+    if asked[1].lower() == "brand":
+        about.every_brand, about.brands = True, []
+    else:
+        about.by = asked[1].lower()
+        about.countries, about.regions = [], about.regions if about.by == "country" else []
+    said = f"What is the {measures.titles(wanted)} of" if wanted else "How is"
+    return f"{said} {about.text()}{'' if wanted else ' doing'}?"
+
+
+def _split_measures(question: str, names: Names) -> tuple[list[str], set[str], str]:
+    """The figures asked for, the words that are left, and the text without figures and products."""
+    for product in names.products:
+        question = re.sub(re.escape(product), " ", question, flags=re.IGNORECASE)
+    wanted, text = measures.named(question)
+    return wanted, _without_names(text, names) - AROUND, text
+
+
+def with_measure(question: str, earlier: Reply | None, names: Names) -> str | None:
+    """Complete "in terms of market share and growth" with what the question before was about.
+
+    It doesn't matter how it is said: it names figures, but nothing that they could belong to.
+    """
+    question = with_full_places(question)
+    wanted, _, text = _split_measures(question, names)
+    new = _subject(question, names)
+    if not earlier or not wanted or new.brands or new.product or OWN_QUESTION.search(text):
+        return None
+    before = with_full_places(earlier.question)
+    said = measures.titles(wanted)
+    if RECENT.search(before) or months.NAMED.search(before):
+        if new or RECENT.search(question) or months.NAMED.search(question):
+            return None
+        return f"{re.sub(r',? for [a-z, ]+$', '', before.rstrip(' ?.'))} for {said}"
+    if re.search(r"\d", text) or YEAR.search(text):
+        return None
+    about = _subject(before, names)
+    if earlier.figures and len(earlier.figures.rows) == 1 and not (about.brands or about.product):
+        # After "Which brand is the biggest in Germany?", it is about that brand in Germany.
+        shown = _subject(" ".join(map(str, earlier.figures.rows[0])), names)
+        about.product, about.brands = shown.product, shown.brands
+        about.countries = about.countries or shown.countries
+        about.regions = about.regions or shown.regions
+        about.category = about.category or shown.category
+    if new.countries or new.regions:
+        about.countries, about.regions = new.countries, new.regions
+    about.category = new.category or about.category
+    if not about and not about.every_brand:
+        return None
+    return f"What is the {said} of {about.text()}?"
+
+
+def _look_up(question: str, names: Names) -> Reply | None:
+    """The figures of something that is named, or how it is doing. None for any other question."""
+    wanted, left, text = _split_measures(question, names)
+    about = _subject(question, names)
+    if about.by:
+        left -= {"by", about.by}
+    doing = re.search(r"\b(doing|do|did|perform\w*|performance|look|looking)\b", text, re.I)
+    past = re.search(r"\b(last|previous|prior)\b|\d", text, re.IGNORECASE)
+    if left or past or not (wanted or doing):
+        return None
+    if not (about or about.every_brand or about.by):
+        return Reply(question, message=OF_WHAT.format(measures.titles(wanted))) if wanted else None
+    found = measures.look_up(about, wanted)
+    lacking = ""
+    if found.missing:
+        lacking = f"I don't have the {measures.titles(found.missing)} of {about.text()}."
+    if not found.query:
+        return Reply(question, message=lacking)
+    part = Part(question, "figures", found.table, [])
+    return Reply(question, figures=sql.run(found.query), note=lacking, parts=[part])
+
+
+def others(question: str, earlier: Reply | None) -> Reply | None:
+    """Continue the list of the answer before, for "What about others?". None if it isn't that.
+
+    The query before was already right, so it is changed here and not written again by the model.
+    """
+    said = " ".join(re.sub(r"[^a-z ]", "", question.lower()).split())
+    if not earlier or not MORE.fullmatch(said):
+        return None
+    query = _query_for_others(earlier.figures.query) if earlier.figures else ""
+    figures = sql.run(query) if query else None
+    if not figures or figures.error:
+        # Without a limit, a list was already shown whole.
+        whole = earlier.figures and len(earlier.figures.rows) > 1
+        return Reply(question, message="That was the whole list." if whole else NO_LIST)
+    if not figures.rows:
+        return Reply(question, message="There are no others. That was the whole list.")
+    return Reply(earlier.question, figures=figures, parts=earlier.parts)
+
+
+def _query_for_others(query: str) -> str:
+    """The next rows of a list, or the figure of one name for all the others. Empty if neither."""
+    if limit := re.search(r"\bLIMIT (\d+)(?: OFFSET (\d+))?$", query, re.IGNORECASE):
+        shown = int(limit[1]) + int(limit[2] or 0)
+        return f"{query[: limit.start()]}LIMIT {MORE_ROWS} OFFSET {shown}"
+    one = re.fullmatch(
+        r"SELECT (.+?) FROM (?:marts\.)?(\w+) WHERE (\w+) = ('(?:[^']|'')+')", query, re.I | re.S
+    )
+    if not one or ONE_ROW_EACH.get(one[2]) != one[3]:
+        return ""
+    figures = re.sub(rf"^{one[3]}\s*,\s*", "", one[1])
+    return f"SELECT {one[3]}, {figures} FROM {one[2]} WHERE {one[3]} <> {one[4]} ORDER BY 2 DESC"
 
 
 def small_talk(text: str) -> str:
@@ -425,9 +955,24 @@ def answer(question: str) -> Reply:
     if message := small_talk(question) or missing(question):
         return Reply(question, message=message)
     names, known, today = load()
+    reply = _months(question, names, today) or _look_up(question, names)
+    if reply := reply or _share_in_a_place(question, names):
+        return reply
+    if COMPARE.search(question):
+        if figures := _comparison(question, names):
+            table = re.search(r"FROM (\w+)", figures.query)[1]
+            return Reply(question, figures=figures, parts=[Part(question, "figures", table, [])])
+        # Only if "it" is all there is. "The 3 months before that" is a question of its own.
+        unclear = re.search(r"\b(it|them|that)\b", question, re.IGNORECASE)
+        if unclear and not _without_names(question, names) - FILLER - YEAR_WORDS:
+            return Reply(question, message=NOT_BOTH)
     reply = Reply(question, parts=understand(question, names))
     if max(part.ranked[0][0] for part in reply.parts) < CLOSE_ENOUGH:
         return Reply(question, message=f"Sorry, I can't answer that. {CAN_DO}")
+    if all(part.source == "figures" for part in reply.parts) and not _subject(question, names):
+        # Without this, the answer would be about whatever the closest example is about.
+        if not ABOUT_THE_MARKET.search(question):
+            return Reply(question, message=UNCLEAR)
     whole = mentioned(question, names)
     local = ABOUT_PLACES.search(question) or whole.country or whole.region
     if local and NOT_BY_PLACE.search(question) and any(p.source == "figures" for p in reply.parts):
@@ -435,6 +980,9 @@ def answer(question: str) -> Reply:
     for part in reply.parts:
         if part.source == "figures":
             reply.figures = _figures(part.text, part.ranked, part.kind, names, known, today)
+            if asked := RECENT.search(part.text):
+                count, end, _ = months.window(asked, today)
+                reply.note = f"{months.span(end - count, end)}."
             continue
         about = whole if whole.brand else _from_figures(reply.figures, names)
         reply.filter = reviews.Filter(
