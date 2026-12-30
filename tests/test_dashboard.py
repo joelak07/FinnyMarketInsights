@@ -144,5 +144,13 @@ def test_a_conversation_on_the_page():
     assert not page.exception
     for name in ("Elmsworth", "market_share", "revenue_growth"):
         assert name in page.code[-1].value
+    page.chat_input[0].set_value("Which brands are losing market share?").run()
+    assert not page.exception
+    assert (page.dataframe[-1].value["share_change_points"] < 0).all()
+    page.chat_input[0].set_value("how has Juniper Vale been performing country wise").run()
+    assert not page.exception
+    assert len(page.dataframe[-1].value) == 16
+    for name in ("country", "revenue", "units", "market_share", "rating", "return_rate"):
+        assert name in page.dataframe[-1].value
     page.sidebar.button[0].click().run()
     assert not page.code

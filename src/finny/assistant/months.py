@@ -148,6 +148,7 @@ def share_query(
     chosen: dict[str, list[str]],
     more: Sequence[str] = (),
     units: tuple[str, str] = ("NULL", "NULL"),
+    share_last: bool = False,
 ) -> str:
     """Each brand's part of all sales in both periods, with its revenue or units if `more` says so.
     The brands are only chosen at the end, because the others are needed for the total."""
@@ -160,9 +161,12 @@ def share_query(
         f" {figure} / nullif({figure}_before, 0) - 1 AS {figure}_change"
         for figure in more
     )
+    share = ",\n  market_share, 100 * (market_share - share_before) AS share_change_points"
+    # The name of a single brand would be the same on every row.
+    shown = place if place and len(chosen.get("brand", [])) == 1 else keys
+    figures = f"{extra}{share}" if share_last else f",\n  share_before{share}{extra}"
     return (
-        f"SELECT {keys}, share_before, market_share,\n"
-        f"  100 * (market_share - share_before) AS share_change_points{extra}\n"
+        f"SELECT {shown}{figures}\n"
         "FROM (\n  SELECT *, revenue_before / nullif(sum(revenue_before) "
         f"{over}, 0) AS share_before,\n"
         f"    revenue / nullif(sum(revenue) {over}, 0) AS market_share\n"

@@ -434,7 +434,7 @@ SUGGESTIONS = [
 ]
 CHAT_STYLE = """<style>
 [data-testid="stMainBlockContainer"], [data-testid="stBottomBlockContainer"] {
-    max-width: 48rem; padding-left: 1rem; padding-right: 1rem;
+    max-width: 60rem; padding-left: 1rem; padding-right: 1rem;
 }
 [data-testid="stBottomBlockContainer"] { padding-bottom: 1.5rem; }
 [data-testid="stChatInput"], [data-testid="stChatInput"] > div { border-radius: 1.8rem; }
@@ -685,7 +685,7 @@ _COLUMNS = {
 def table(frame: pd.DataFrame, columns: list[str]) -> None:
     config = {}
     # Show short tables whole. Longer ones scroll.
-    height = 35 * (min(len(frame), 15) + 1) + 3
+    height = 35 * (min(len(frame), 20) + 1) + 3
     for name in columns:
         label, number = heading(name)
         if number:

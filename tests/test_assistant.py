@@ -9,7 +9,7 @@ import yaml
 
 pytest.importorskip("psycopg")
 
-from finny.assistant import answer, reviews, score, sql  # noqa: E402
+from finny.assistant import answer, measures, reviews, score, sql  # noqa: E402
 
 FOLDER = Path(__file__).parent.parent / "assistant"
 NAMES = answer.Names(
@@ -200,6 +200,9 @@ def test_the_last_months_are_compared_with_the_months_before(monkeypatch):
     best = ask("which brand sold best last month").figures.query
     assert best.endswith("ORDER BY revenue DESC NULLS LAST")
     assert "real date" in sql.check("Reviews?", "SELECT 1 FROM t WHERE a > NOW()", [])
+    lost = ask("which brands are losing market share in the last 3 months").figures.query
+    assert "WHERE share_change_points < 0" in lost
+    assert "listed" not in ask("which brands lost the most units last month").figures.query
     assert ask("What do reviews of the last 3 months say?") is None
     assert ask("Which prices changed last month?") is None
     assert ask("Which brand is growing the fastest?") is None
@@ -226,7 +229,10 @@ def test_named_months_are_compared(monkeypatch):
     asked = "how did corvane perform in germany in july 2026 compared to june 2026"
     reply = ask(asked)
     assert reply.note == "July 2026 compared with June 2026."
-    assert "brand IN ('Corvane') AND country IN ('Germany')" in reply.figures.query
+    query = reply.figures.query
+    assert "brand IN ('Corvane')" in query and "country IN ('Germany')" in query
+    for figure in ("revenue_change", "units_change", "market_share"):
+        assert figure in query
     share = ask(f"{asked} for market share").figures.query
     # The other brands are needed for the total, so only the end of the query picks the brand.
     inner, outer = share.split("AS shares")
@@ -307,18 +313,36 @@ def test_figures_of_a_name_need_no_model(monkeypatch):
         reply = answer._look_up(text, NAMES)
         return reply and (reply.message or reply.figures.query)
 
-    assert "revenue, revenue_growth, market_share" in ask("how is Corvane doing")
+    for figure in measures.KPIS:
+        assert figure in ask("how is Corvane doing")
     query = ask("What is the market share and revenue growth of Corvane?")
     assert query.startswith("SELECT brand, market_share, share_change_points, revenue_growth FROM")
     # Its total needs the other brands, so only the end of the query picks this one.
     inner, outer = ask("market share of Corvane in Germany").split("AS sales")
     assert "Corvane" not in inner and "Corvane" in outer and "'Germany'" in inner
     assert "mart_product_yoy" in ask("Revenue growth of Corvane Repair Shampoo 400ml?")
-    assert ask("rating of Corvane in Germany") == "I don't have the rating of Corvane in Germany."
+    assert "AS rating" in ask("rating of Corvane in Germany")
+    assert ask("price level of Corvane in Germany") == (
+        "I don't have the price level of Corvane in Germany."
+    )
     assert "of what?" in ask("with respect to market share")
     assert "top_brand FROM mart_country_scorecard" in ask("What is the top brand in Germany?")
     by_country = ask("How is Corvane Shampoo by country doing?")
     assert "GROUP BY country, brand" in by_country and "category IN ('Shampoo')" in by_country
+    # "How is it doing" asks for every figure, in whatever way the countries are asked for.
+    for text in (
+        "how has Corvane been performing country wise",
+        "how is Corvane doing countrywise",
+        "how is Corvane performing across all countries",
+        "how is Corvane doing in each country",
+        "how is Corvane doing per country",
+    ):
+        query = ask(answer.with_full_places(text))
+        assert query.startswith("SELECT country, revenue,") and "brand IN ('Corvane')" in query
+        for figure in measures.KPIS:
+            assert f"{figure}" in query.split("FROM (")[0], (text, figure)
+    assert "GROUP BY category, brand" in ask("how is Corvane doing by category")
+    assert "GROUP BY category\n" in ask("how is Germany doing by category")
     for text in (
         "Corvane's rating last year",
         "Corvane's revenue in 2025",
@@ -327,6 +351,35 @@ def test_figures_of_a_name_need_no_model(monkeypatch):
         "What do people think of Corvane?",
     ):
         assert ask(text) is None, text
+
+
+def test_only_those_that_fell_or_rose_are_listed(monkeypatch):
+    monkeypatch.setattr(sql, "run", lambda query: sql.Answer(query, [], [("Corvane", 1)]))
+
+    def ask(text):
+        reply = answer._risen_or_fallen(text, NAMES)
+        return reply and reply.figures.query
+
+    query = ask("Which brands are losing market share?")
+    assert "market_share, share_change_points" in query
+    assert "WHERE share_change_points < 0" in query
+    assert "WHERE share_change_points > 0" in ask("what brands gained market share this year")
+    local = ask("Which brands are losing shampoo share in Germany compared to last year?")
+    assert "'Shampoo'" in local and "'Germany'" in local and "share_change_points < 0" in local
+    assert "WHERE revenue_growth < 0" in ask("list the brands losing sales in Germany")
+    countries = ask("Which countries is Corvane losing share in?")
+    assert "SELECT country, " in countries and "brand IN ('Corvane')" in countries
+    for text in (
+        "Which brand lost the most market share?",
+        "Which brands grew by more than 10%?",
+        "Which brands are losing customers?",
+        "Which countries are losing market share?",
+    ):
+        assert ask(text) is None, text
+    monkeypatch.setattr(sql, "run", sql.Answer)
+    assert answer._risen_or_fallen("Which brands lost revenue in Germany?", NAMES).message == (
+        "None. No brand has a lower revenue than last year in Germany."
+    )
 
 
 def test_two_names_are_put_side_by_side(monkeypatch):

@@ -127,7 +127,7 @@ AROUND = FILLER | set(
     "with respect terms regarding about based on give please can could you i see want know also "
     "too s its their of each all every brand brands performance perform performed performing "
     "well far now current currently year overall whole numbers figures to as per much many "
-    "has have been".split()
+    "has have had been kpi kpis metrics".split()
 )
 # With one of these, a message is a question of its own and not about the one before.
 OWN_QUESTION = re.compile(
@@ -139,6 +139,24 @@ ABOUT_THE_MARKET = re.compile(
     r"\b(brand|product|compan|categor|countr|region|world|market|price|review|theme|subject|launch"
     r"|sold|sell|unit|revenue|sales|total|cheap|expensive|owner|return|rating|share)",
     re.IGNORECASE,
+)
+# "Which brands are losing market share?" asks for those that fell, and not for all of them.
+LISTED = re.compile(
+    r"^\W*(?:which|what|list|show|name)\s+(?:me\s+)?(?:are\s+)?(?:all\s+)?(?:the\s+)?"
+    r"(brand|countr|region|categor)(?:s|y|ies)?\b",
+    re.IGNORECASE,
+)
+FELL = re.compile(
+    r"\b(los(?:e|es|ing|t)|declin(?:e|ed|ing)|fell|fall(?:s|ing|en)?|shr[aiu]nk(?:s|ing)?"
+    r"|dropp(?:ed|ing)|decreas(?:ed|ing)|down)\b",
+    re.IGNORECASE,
+)
+ROSE = re.compile(
+    r"\b(gain(?:s|ed|ing)?|grew|grow(?:s|ing|n)?|r(?:ose|ising|isen)|increas(?:ed|ing)|up)\b",
+    re.IGNORECASE,
+)
+THAN_LAST_YEAR = re.compile(
+    r"\b(?:(?:compared|relative) (?:to|with)|than|versus|vs|against|since|from) last year\b", re.I
 )
 UNCLEAR = (
     "I'm not sure what this is about. Name a brand, product, category or country, such as "
@@ -192,6 +210,13 @@ PLACE_NAMES = {
     r"(?i:\b(the )?(asia[- ]pacific|apac)\b)": "Asia Pacific",
     r"(?i:\b(the )?(middle east (and|&) africa|mea)\b)": "Middle East and Africa",
 }
+WISE = re.compile(r"\b(brand|country|region|category|product)[- ]?wise\b", re.IGNORECASE)
+# "By country", "per region", "across all countries" or "in each category".
+BREAKDOWN = re.compile(
+    r"\b(?:by|per|across|(?:in|for|from) (?:each|every|all|different|various)|each|every)\s+"
+    r"(?:(?:the|its|all|different|various)\s+)*(brand|countr|region|categor)(?:s|y|ies)?\b",
+    re.IGNORECASE,
+)
 PLACE_TABLES = {"mart_country_scorecard", "mart_region_scorecard", "mart_country_brands"}
 ABOUT_PLACES = re.compile(r"\b(countr(y|ies)|regions?|parts? of the world)\b", re.IGNORECASE)
 NOT_BY_PLACE = re.compile(
@@ -320,7 +345,7 @@ def with_full_places(text: str) -> str:
     """Write "the UK" or "northern Europe" the way the tables do."""
     for other, name in PLACE_NAMES.items():
         text = re.sub(other, name, text)
-    return text
+    return WISE.sub(r"by \1", text)
 
 
 def masked(text: str, names: Names) -> str:
@@ -745,7 +770,17 @@ def _months(question: str, names: Names, today: date) -> Reply | None:
         sort = place or ("category" if by_category else "brand")
         if sort == "brand" and not brands and not words & {"brand", "brands"}:
             sort = "category" if about.category else ""
-        query = months.sales_query(table, [sort] if sort else [], asked, chosen)
+        if brands or sort == "brand":
+            # With the market share, because "how did it perform" asks for everything.
+            totals = [
+                tuple(months.total(figure, part) for part in (asked.now, asked.before))
+                for figure in ("revenue", "units")
+            ]
+            query = months.share_query(
+                table, place, *totals[0], chosen, ["revenue", "units"], totals[1], share_last=True
+            )
+        else:
+            query = months.sales_query(table, [sort] if sort else [], asked, chosen)
         if sort:
             # "Which brand sold best" is about size, "how did the brands do" is about change.
             size = BY_SIZE.search(question) and not OVER_TIME.search(question)
@@ -753,8 +788,21 @@ def _months(question: str, names: Names, today: date) -> Reply | None:
             worst = WORST_FIRST.search(question)
             by += "" if size and not worst else "_change"
             query += f"ORDER BY {by} {'ASC' if worst else 'DESC'} NULLS LAST"
+    fell, rose = FELL.search(question), ROSE.search(question)
+    if LISTED.search(question) and bool(fell) != bool(rose) and not words & {"most", "least"}:
+        # "Which brands lost share last month" asks for those that did, and not for all of them.
+        change = "revenue_change"
+        if "share" in words:
+            change = "share_change_points"
+        elif "units" in words:
+            change = "units_change"
+        query = (
+            f"SELECT * FROM (\n{query}\n) AS listed\nWHERE {change} {'<' if fell else '>'} 0\n"
+            f"ORDER BY {change}{'' if fell else ' DESC'}"
+        )
+    figures = sql.run(query)
     part = Part(question, "figures", table, [])
-    return Reply(question, figures=sql.run(query), note=asked.note, parts=[part])
+    return Reply(question, figures=figures, note=asked.note, parts=[part])
 
 
 def _place_column(question: str, places: dict[str, list[str]]) -> str:
@@ -810,18 +858,25 @@ def _subject(text: str, names: Names) -> measures.Subject:
         # Not for "the top brand", which is a figure of a country.
         every_brand=not found.get("brand")
         and bool(re.search(r"\bbrands?\b", measures.named(text)[1], re.IGNORECASE)),
-        by=by[1].lower() if (by := re.search(r"\bby (country|region)\b", text, re.I)) else "",
+        by=by if (by := _broken_down(text)) != "brand" else "",
     )
+
+
+def _broken_down(text: str) -> str:
+    asked = BREAKDOWN.search(text)
+    whole = {"countr": "country", "categor": "category"}
+    return whole.get(asked[1].lower(), asked[1].lower()) if asked else ""
 
 
 def with_breakdown(question: str, earlier: Reply | None, names: Names) -> str | None:
     """Complete "break it down by brand" or "and per country?" with what the question was about."""
-    asked = re.search(r"\b(?:by|per|for each|for every)\s+(brand|country|region)\b", question, re.I)
+    question = with_full_places(question)
+    asked = _broken_down(question)
     if not asked or not earlier or _named(question, names) or mentioned(question, names).category:
         return None
-    wanted, text = measures.named(question)
+    wanted, text = measures.named(BREAKDOWN.sub(" ", question))
     words = set(re.findall(r"[a-z]+", text.lower()))
-    if words - AROUND - set("by per every break broken down split country region into".split()):
+    if words - AROUND - set("break broken down split into".split()):
         return None
     before = with_full_places(earlier.question)
     if RECENT.search(before) or months.NAMED.search(before):
@@ -830,11 +885,16 @@ def with_breakdown(question: str, earlier: Reply | None, names: Names) -> str | 
     if about.product or not (about or about.every_brand):
         return None
     wanted = wanted or measures.named(before)[0]
-    if asked[1].lower() == "brand":
+    if asked == "brand":
         about.every_brand, about.brands = True, []
     else:
-        about.by = asked[1].lower()
-        about.countries, about.regions = [], about.regions if about.by == "country" else []
+        about.by = asked
+    if asked == "country":
+        about.countries = []
+    elif asked == "region":
+        about.countries, about.regions = [], []
+    elif asked == "category":
+        about.category = None
     said = f"What is the {measures.titles(wanted)} of" if wanted else "How is"
     return f"{said} {about.text()}{'' if wanted else ' doing'}?"
 
@@ -844,6 +904,7 @@ def _split_measures(question: str, names: Names) -> tuple[list[str], set[str], s
     for product in names.products:
         question = re.sub(re.escape(product), " ", question, flags=re.IGNORECASE)
     wanted, text = measures.named(question)
+    text = BREAKDOWN.sub(" ", text)
     return wanted, _without_names(text, names) - AROUND, text
 
 
@@ -881,12 +942,55 @@ def with_measure(question: str, earlier: Reply | None, names: Names) -> str | No
     return f"What is the {said} of {about.text()}?"
 
 
+def _risen_or_fallen(question: str, names: Names) -> Reply | None:
+    """Those that lost or gained, for "Which brands are losing market share in India?"."""
+    asked = LISTED.search(question)
+    if not asked:
+        return None
+    text = THAN_LAST_YEAR.sub(" ", question[asked.end() :])
+    fell, rose = FELL.search(text), ROSE.search(text)
+    wanted, left, _ = _split_measures(ROSE.sub(" ", FELL.sub(" ", text)), names)
+    # "The most" or "by more than 10%" asks for more than this, so the model has to do it.
+    if left or re.search(r"\d", text) or bool(fell) == bool(rose) or len(wanted) > 1:
+        return None
+    figure, change = {
+        "market_share": ("market_share", "share_change_points"),
+        "units": ("units", "units_growth"),
+        "units_growth": ("units", "units_growth"),
+        "revenue": ("revenue", "revenue_growth"),
+        "revenue_growth": ("revenue", "revenue_growth"),
+    }.get(wanted[0] if wanted else "revenue", ("", ""))
+    about = _subject(text, names)
+    sort = {"countr": "country", "categor": "category"}.get(asked[1].lower(), asked[1].lower())
+    if not figure or about.product or (sort == "brand" and about.brands):
+        return None
+    if sort == "brand":
+        about.every_brand = True
+    elif figure == "market_share" and not about.brands:
+        return None  # Only a brand has a market share.
+    else:
+        about.by = sort
+    found = measures.look_up(about, [figure] if figure == "market_share" else [figure, change])
+    query = f"SELECT * FROM (\n{found.query}\n) AS listed\nWHERE {change} {'<' if fell else '>'} 0"
+    figures = sql.run(f"{query}\nORDER BY {change}{'' if fell else ' DESC'}")
+    if not figures.rows and not figures.error:
+        where = " and ".join([*about.countries, *about.regions])
+        what = measures.titles([figure])
+        did = "lower" if fell else "higher"
+        return Reply(
+            question,
+            message=f"None. No {sort} has a {did} {what} than last year"
+            f"{f' in {where}' if where else ''}.",
+        )
+    note = "This year so far, compared with the same dates last year."
+    part = Part(question, "figures", found.table, [])
+    return Reply(question, figures=figures, note=note, parts=[part])
+
+
 def _look_up(question: str, names: Names) -> Reply | None:
     """The figures of something that is named, or how it is doing. None for any other question."""
     wanted, left, text = _split_measures(question, names)
     about = _subject(question, names)
-    if about.by:
-        left -= {"by", about.by}
     doing = re.search(r"\b(doing|do|did|perform\w*|performance|look|looking)\b", text, re.I)
     past = re.search(r"\b(last|previous|prior)\b|\d", text, re.IGNORECASE)
     if left or past or not (wanted or doing):
@@ -955,7 +1059,8 @@ def answer(question: str) -> Reply:
     if message := small_talk(question) or missing(question):
         return Reply(question, message=message)
     names, known, today = load()
-    reply = _months(question, names, today) or _look_up(question, names)
+    reply = _months(question, names, today) or _risen_or_fallen(question, names)
+    reply = reply or _look_up(question, names)
     if reply := reply or _share_in_a_place(question, names):
         return reply
     if COMPARE.search(question):

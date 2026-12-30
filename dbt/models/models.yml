@@ -277,6 +277,8 @@ models:
         description: "market share of this category in this country, 0.13 means 13%"
       - name: share_change_points
         description: "change in that market share, negative means share was lost"
+      # units_sold, units_returned, reviews and stars have no description on purpose. The assistant's
+      # model only sees columns that have one, and these are for code to work out rates with.
   - name: mart_country_months
     description: One row per month, country, category and brand. Use it for one month in a country or region.
     columns:

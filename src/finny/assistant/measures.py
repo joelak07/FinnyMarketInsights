@@ -34,20 +34,16 @@ TITLES = {
     "top_brand": "biggest brand",
 }
 SALES = ["revenue", "revenue_growth", "units", "units_growth", "market_share"]
-# What to show when no figure is named, as in "How is Corvane doing?".
+KPIS = [*SALES, "rating", "return_rate"]
+# What to show when no figure is named, as in "How is Corvane doing?": everything there is.
 OVERVIEW = {
-    "mart_brand_scorecard": ["revenue", "revenue_growth", "market_share", "rating", "return_rate"],
-    "mart_country_scorecard": ["revenue", "revenue_growth", "units", "rating", "top_brand"],
-    "mart_region_scorecard": ["revenue", "revenue_growth", "units", "rating", "top_brand"],
-    "mart_product_yoy": ["revenue", "revenue_growth", "units", "units_growth"],
-    "mart_country_brands": SALES,
-    "mart_brand_share": SALES,
-}
-KNOWN = OVERVIEW | {
-    "mart_brand_scorecard": [*SALES, "rating", "return_rate", "price_index"],
+    "mart_brand_scorecard": KPIS,
     "mart_country_scorecard": [*SALES[:4], "rating", "return_rate", "top_brand"],
     "mart_region_scorecard": [*SALES[:4], "rating", "return_rate", "top_brand"],
+    "mart_product_yoy": SALES[:4],
+    "mart_country_brands": KPIS,
 }
+KNOWN = OVERVIEW | {"mart_brand_scorecard": [*KPIS, "price_index"]}
 
 
 @dataclass
@@ -60,7 +56,7 @@ class Subject:
     category: str | None = None
     product: str | None = None  # Its name
     every_brand: bool = False
-    by: str = ""  # "country" or "region", to list each of them
+    by: str = ""  # "country", "region" or "category", to list each of them
 
     def __bool__(self) -> bool:
         return bool(self.brands or self.countries or self.regions or self.category or self.product)
@@ -112,18 +108,18 @@ def look_up(about: Subject, wanted: Sequence[str]) -> Lookup:
     places = bool(about.countries or about.regions or about.by)
     if about.product:
         table = "mart_product_yoy"
-    elif places and (has_brands or about.category):
+    elif about.category or about.by == "category" or (places and has_brands):
         table = "mart_country_brands"
     elif places:
         country = about.countries or about.by == "country"
         table = "mart_country_scorecard" if country else "mart_region_scorecard"
     else:
-        table = "mart_brand_share" if about.category else "mart_brand_scorecard"
+        table = "mart_brand_scorecard"
     columns = [c for c in wanted or OVERVIEW[table] if c in KNOWN[table]]
     found = Lookup(table, missing=[c for c in wanted if c not in columns])
     if columns:
-        sales = table in ("mart_country_brands", "mart_brand_share")
-        found.query = _sales(table, about, columns) if sales else _scorecard(table, about, columns)
+        sales = table == "mart_country_brands"
+        found.query = _sales(about, columns) if sales else _scorecard(table, about, columns)
     return found
 
 
@@ -150,15 +146,17 @@ def _scorecard(table: str, about: Subject, columns: list[str]) -> str:
     return f"SELECT {key}, {', '.join(shown)} FROM {table}{where} ORDER BY {columns[0]} DESC"
 
 
-def _sales(table: str, about: Subject, columns: list[str]) -> str:
+def _sales(about: Subject, columns: list[str]) -> str:
     """Sums over the rows of a brand or category. The others are needed for the market share, so
     the ones asked for are only picked at the end."""
     by_brand = bool(about.brands or about.every_brand)
     what = "brand" if by_brand else "category"
-    place = about.by or ("country" if about.countries else "region")
-    several = bool(about.by) or len([*about.countries, *about.regions]) > 1
-    keys = f"{place}, {what}" if several else what
-    over = f"OVER (PARTITION BY {place})" if several else "OVER ()"
+    several = len([*about.countries, *about.regions]) > 1
+    split = about.by or (several and ("country" if about.countries else "region")) or what
+    keys = what if split == what else f"{split}, {what}"
+    over = "OVER ()" if split == what else f"OVER (PARTITION BY {split})"
+    # The name of a single brand would be the same on every row.
+    single = split != what and (len(about.brands) == 1 or (not by_brand and about.category))
     figures = {
         "revenue": "revenue",
         "revenue_growth": "revenue / nullif(revenue_before, 0) - 1 AS revenue_growth",
@@ -166,24 +164,27 @@ def _sales(table: str, about: Subject, columns: list[str]) -> str:
         "units_growth": "units / nullif(units_before, 0) - 1 AS units_growth",
         "market_share": "revenue / nullif(market, 0) AS market_share,\n  100 * (revenue / "
         "nullif(market, 0) - revenue_before / nullif(market_before, 0)) AS share_change_points",
+        "rating": "stars / nullif(reviews, 0) AS rating",
+        "return_rate": "units_returned / nullif(units_sold, 0) AS return_rate",
     }
-    where = ["period_type = 'year to date'"] if table == "mart_brand_share" else []
-    if by_brand and about.category:
-        where.append(listed("category", [about.category]))
+    where = [listed("category", [about.category])] if by_brand and about.category else []
     where += [
         listed(column, values)
         for column, values in (("country", about.countries), ("region", about.regions))
         if values
     ]
-    last = about.brands if by_brand else [about.category]
+    last = about.brands if by_brand else [about.category] if about.category else []
     return (
-        f"SELECT {keys}, {', '.join(figures[c] for c in columns)}\nFROM (\n  SELECT {keys},\n"
+        f"SELECT {split if single else keys}, {', '.join(figures[c] for c in columns)}\n"
+        f"FROM (\n  SELECT {keys},\n"
         "    sum(revenue) AS revenue, sum(revenue_last_year) AS revenue_before,\n"
         "    sum(units) AS units, sum(units_last_year) AS units_before,\n"
+        "    sum(units_sold) AS units_sold, sum(units_returned) AS units_returned,\n"
+        "    sum(stars) AS stars, sum(reviews) AS reviews,\n"
         f"    sum(sum(revenue)) {over} AS market,\n"
         f"    sum(sum(revenue_last_year)) {over} AS market_before\n"
-        f"  FROM {table}{' WHERE ' + ' AND '.join(where) if where else ''}\n  GROUP BY {keys}\n"
-        f") AS sales{chr(10) + 'WHERE ' + listed(what, last) if last else ''}\n"
+        f"  FROM mart_country_brands{' WHERE ' + ' AND '.join(where) if where else ''}\n"
+        f"  GROUP BY {keys}\n) AS sales{chr(10) + 'WHERE ' + listed(what, last) if last else ''}\n"
         f"ORDER BY {columns[0]} DESC"
     )
 
