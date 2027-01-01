@@ -630,6 +630,40 @@ def test_the_model_is_told_about_every_table_in_the_examples():
             assert example.kind in known
 
 
+def test_they_are_everything_in_the_list(monkeypatch):
+    monkeypatch.setattr(sql, "run", lambda query: sql.Answer(query, rows=[(1,)]))
+
+    def listed(question, column, *found):
+        figures = sql.Answer("", columns=[column], rows=[(name,) for name in found])
+        return answer.Reply(question, figures=figures)
+
+    products = listed("list the shampoos", "product_name", "Shampoo A", "Shampoo B")
+    reply = answer.whole_list("how are they performing globally", products, NAMES)
+    assert reply.question == "How are these 2 products doing?"
+    assert "product_name IN ('Shampoo A', 'Shampoo B')" in reply.figures.query
+    assert "units_growth" in reply.figures.query
+    reply = answer.whole_list("how are they doing in Germany", products, NAMES)
+    assert "can't split" in reply.message and not reply.figures
+
+    brands = listed("Which shampoo brands grew in Germany?", "brand", "Corvane", "Tindrel")
+    reply = answer.whole_list("how are they doing", brands, NAMES)
+    assert reply.question == "How are these 2 Shampoo brands doing in Germany?"
+    assert "country IN ('Germany')" in reply.figures.query
+    query = answer.whole_list("and how are they doing globally?", brands, NAMES).figures.query
+    assert "Germany" not in query and "Shampoo" in query
+    assert "rating" in answer.whole_list("what are their ratings", brands, NAMES).figures.query
+    for question in ("what do people say about them", "how did they do last month", "list more"):
+        assert answer.whole_list(question, brands, NAMES) is None
+    sorts = listed("what categories are there", "category", "Body wash", "Shampoo")
+    reply = answer.whole_list("how are they doing in Germany", sorts, NAMES)
+    assert reply.question == "How are these 2 categories doing in Germany?"
+    assert "category IN ('Body wash', 'Shampoo')" in reply.figures.query
+    best = answer.from_list("which is performing best", sorts, NAMES)
+    assert "category IN ('Body wash', 'Shampoo')" in best.figures.query
+    one = listed("best brand", "brand", "Corvane")
+    assert answer.whole_list("how are they doing", one, NAMES) is None
+
+
 @pytest.mark.assistant
 def test_a_question_gets_figures_and_reviews():
     reply = answer.answer("How much market share did Avelisse lose, and what do people dislike?")

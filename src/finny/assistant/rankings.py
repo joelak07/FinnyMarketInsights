@@ -139,6 +139,8 @@ def find(text: str, scope: Scope, year: int) -> Query | None:
     limit = _number(words)
     if counting:
         return _count(words, scope, entity) if not limit else None
+    if several and not limit and (found := _list(words, scope, entity)):
+        return found
     return _ranking(words, scope, entity, limit, several)
 
 
@@ -342,6 +344,33 @@ def _ranking(words, scope, entity, limit, several) -> Query | None:
     # Who "lost the most" has lost something.
     only = "< 0" if change == "down" else "IS NOT NULL"
     return _outer(found, f"WHERE {name} {only}\n{order}")
+
+
+def _list(words, scope, entity) -> Query | None:
+    """ "What sunscreens are on sale?" and "list all brands": each of them, the biggest first."""
+    plain = _Words(words.text)
+    plain.take("on sale|available|(?:on|in) (?:the|this) (?:market|range)|exist|you|know|can|see")
+    plain.take("sells?|sold|have|has|offers?|makes?|owns?|different|every")
+    if plain.rest() or scope.month or scope.product:
+        return None
+    figures = "revenue, revenue_growth"
+    if entity == "product_name":
+        if scope.countries or scope.regions:
+            return None
+        table, grouped = "mart_product_yoy", ""
+        where = ["brand != 'Unknown'", *scope.where("brand", "owner", "category")]
+    else:
+        table, grouped = "mart_country_brands", f"\nGROUP BY {entity}"
+        where = scope.where("country", "region", "category", "brand", "owner")
+        growth = _expression("revenue", "up", amount=False, summed=True)[0]
+        figures = f"sum(revenue) AS revenue, {growth} AS revenue_growth"
+    source = table
+    if table == "mart_country_brands" and (entity == "owner" or scope.owners):
+        source += " JOIN (SELECT brand, owner FROM mart_brand_scorecard) AS owners USING (brand)"
+    sql = f"SELECT {entity}, {figures}\nFROM {source}"
+    sql += f"\nWHERE {' AND '.join(where)}" if where else ""
+    note = "This year so far, the biggest first."
+    return Query(table, f"{sql}{grouped}\nORDER BY revenue DESC, {entity}", note)
 
 
 def _outer(found: Query, rest: str) -> Query:

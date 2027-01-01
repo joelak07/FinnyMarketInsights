@@ -60,6 +60,22 @@ def test_products_and_brands_are_counted(query):
     assert "month_start" not in found
 
 
+def test_a_plain_list_has_what_was_asked_for(query):
+    for question in (
+        "What all shampoos are on sale?",
+        "list the shampoos",
+        "Which shampoos exist?",
+    ):
+        found = query(question)
+        assert found.startswith("SELECT product_name, revenue, revenue_growth"), question
+        assert "category IN ('Shampoo')" in found and "LIMIT" not in found
+    assert "brand IN ('Corvane')" in query("Which products does Corvane sell?")
+    found = query("List all brands in Germany")
+    assert found.startswith("SELECT brand, sum(revenue)") and "country IN ('Germany')" in found
+    assert not query("Which products are on sale in Germany?")
+    assert not query("Which brands have problems?")
+
+
 def test_price_changes_have_a_table_of_their_own(query):
     found = query("What was the largest price rise for a Corvane product?")
     assert "price_change > 0" in found and "ORDER BY price_change DESC" in found

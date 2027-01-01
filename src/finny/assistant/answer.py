@@ -119,6 +119,7 @@ NAME_COLUMNS = {
     "brand": "brands",
     "country": "countries",
     "region": "regions",
+    "category": "categories",
 }
 # "What shampoos do we have?" and "list our products"
 OUR_LIST = re.compile(
@@ -126,6 +127,7 @@ OUR_LIST = re.compile(
     r" (?P<what>[\w ]+?)(?P<have> (?:do|are) we (?:have|sell|selling|make|own|offer))?\W*",
     re.IGNORECASE,
 )
+THEY = re.compile(r"\b(they|them|their|these|those)\b", re.IGNORECASE)
 # Not "us", which is more often the United States.
 OUR = re.compile(r"\b(we|our|my)\b", re.IGNORECASE)
 WE_SOLD = re.compile(
@@ -1079,8 +1081,8 @@ def _ranked_or_counted(question: str, names: Names, today: date) -> Reply | None
         return None
     note = found.note
     if found.table not in ("mart_price_impact", "mart_review_themes") and not month:
-        note = "This year so far."
-        if "last_year" in found.sql:
+        note = note or "This year so far."
+        if not found.note and "last_year" in found.sql:
             note = "This year so far, compared with the same dates last year."
     figures = sql.run(found.sql)
     if not figures.error and all(value is None for row in figures.rows for value in row):
@@ -1174,6 +1176,97 @@ def against_others(question: str, earlier: Reply | None, names: Names) -> Reply 
     return Reply(before, figures=sql.run(query), note=note, parts=[part])
 
 
+def _names_listed(source: Reply) -> tuple[str, list[str]]:
+    """What an answer lists, such as its brands. Empty if it isn't a list with a row for each."""
+    shown = source.figures
+    found = [column for column in NAME_COLUMNS if column in shown.columns]
+    if len(found) > 1 and "category" in found:
+        found.remove("category")  # It only describes the brand or product.
+    before = with_full_places(source.question)
+    if len(shown.rows) < 2 or not found or RECENT.search(before) or months.NAMED.search(before):
+        return "", []
+    chosen = [row[shown.columns.index(found[0])] for row in shown.rows]
+    if (len(found) > 1 and found[0] != "product_name") or len(set(chosen)) < len(chosen):
+        return "", []
+    return found[0], chosen
+
+
+def _look_up_listed(
+    column: str, chosen: list[str], about: measures.Subject, wanted: list[str]
+) -> measures.Lookup:
+    """The figures of these brands, places or categories, in the category and place of `about`."""
+    about.by, about.every_brand = "", False
+    if column == "category":
+        about.category, about.by = None, "category"
+        wanted = wanted or [*measures.SALES[:4], "rating", "return_rate"]
+        found = measures.look_up(about, wanted)
+        if found.query:
+            inside = measures.listed(column, chosen)
+            found.query = f"SELECT * FROM (\n{found.query}\n) AS listed\nWHERE {inside}"
+            found.query += f"\nORDER BY {wanted[0]} DESC"
+        return found
+    if column == "brand":
+        about.brands = chosen
+    elif column == "country":
+        about.countries, about.regions = chosen, []
+    else:
+        about.countries, about.regions = [], chosen
+    return measures.look_up(about, wanted)
+
+
+def whole_list(question: str, earlier: Reply | None, names: Names) -> Reply | None:
+    """The figures of everything in the list before, for "how are they performing globally?"."""
+    question = with_full_places(question)
+    source = earlier.listed if earlier and earlier.listed else earlier
+    if not source or not source.figures or not THEY.search(question) or re.search(r"\d", question):
+        return None
+    column, chosen = _names_listed(source)
+    wanted, left, text = _split_measures(WORLDWIDE.sub(" ", question), names)
+    left -= GROWING | set("these those ones all".split())
+    new = _subject(question, names)
+    if not column or left or new.brands or new.product or new.category or new.by:
+        return None
+    if not wanted and not re.search(r"\b(do|doing|perform\w*|grow\w*|look\w*)\b", text, re.I):
+        return None
+    placed = new.countries or new.regions
+    if placed and column == "product_name":
+        return Reply(question, message=NO_SUCH_SPLIT)
+    if placed and column not in ("brand", "category"):
+        return None
+    if column == "category" and "market_share" in wanted:
+        return None  # Only brands have one.
+
+    about = _subject(with_full_places(source.question), names)
+    if placed or WORLDWIDE.search(question):
+        about.countries, about.regions = new.countries, new.regions
+    if column == "product_name":
+        about.category = None  # The names of the products say it.
+        table = "mart_product_yoy"
+        columns = wanted or measures.OVERVIEW[table]
+        if set(columns) - set(measures.KNOWN[table]) or "market_share" in columns:
+            return None
+        query = f"SELECT product_name, {', '.join(columns)} FROM {table}"
+        query += f" WHERE {measures.listed(column, chosen)} ORDER BY {columns[0]} DESC"
+    else:
+        lookup = _look_up_listed(column, chosen, about, wanted)
+        if lookup.missing or not lookup.query:
+            return None
+        table, query = lookup.table, lookup.query
+    what = f"{about.category} {NAME_COLUMNS[column]}" if about.category else NAME_COLUMNS[column]
+    local = column in ("brand", "category")
+    places = [*about.countries, *about.regions] if local else []
+    where = f" in {' and '.join(places)}" if places else ""
+    meant = f"How are these {len(chosen)} {what} doing{where}?"
+    if wanted:
+        meant = f"What is the {measures.titles(wanted)} of these {len(chosen)} {what}{where}?"
+    return Reply(
+        meant,
+        figures=sql.run(query),
+        note="This year so far, compared with the same dates last year.",
+        parts=[Part(meant, "figures", table, [])],
+    )
+
+
 def from_list(question: str, earlier: Reply | None, names: Names) -> Reply | None:
     """Pick from the list of the answer before, for "which is performing best?".
 
@@ -1183,15 +1276,10 @@ def from_list(question: str, earlier: Reply | None, names: Names) -> Reply | Non
     source = earlier.listed if earlier and earlier.listed else earlier
     if not source or not source.figures or not OF_THE_LIST.match(question):
         return None
-    shown = source.figures
-    found = [column for column in NAME_COLUMNS if column in shown.columns]
+    column, chosen = _names_listed(source)
+    if not column:
+        return None
     before = with_full_places(source.question)
-    if len(shown.rows) < 2 or not found or RECENT.search(before) or months.NAMED.search(before):
-        return None
-    column = found[0]
-    chosen = [row[shown.columns.index(column)] for row in shown.rows]
-    if (len(found) > 1 and column != "product_name") or len(set(chosen)) < len(chosen):
-        return None
 
     wanted, text = measures.named(question)
     said = set(re.findall(r"[a-z]+", question.lower()))
@@ -1213,15 +1301,9 @@ def from_list(question: str, earlier: Reply | None, names: Names) -> Reply | Non
             f" WHERE {measures.listed(column, chosen)}"
         )
     else:
-        about = _subject(before, names)
-        about.by = ""
-        if column == "brand":
-            about.brands, about.every_brand = chosen, False
-        elif column == "country":
-            about.countries, about.regions = chosen, []
-        else:
-            about.countries, about.regions = [], chosen
-        lookup = measures.look_up(about, columns)
+        if column == "category" and "market_share" in columns:
+            return None
+        lookup = _look_up_listed(column, chosen, _subject(before, names), columns)
         if lookup.missing or not lookup.query:
             return None
         table, query = lookup.table, lookup.query

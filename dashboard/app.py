@@ -516,7 +516,10 @@ def respond(question: str, chat: list[dict]) -> dict:
         elif whole := answer.against_others(question, earlier.get("reply"), names):
             turn["meant"], turn["reply"] = whole.question, whole
             turn["compared"] = bool(whole.parts)
-        elif picked := answer.from_list(question, earlier.get("reply"), names):
+        elif picked := (
+            answer.from_list(question, earlier.get("reply"), names)
+            or answer.whole_list(question, earlier.get("reply"), names)
+        ):
             turn["meant"], turn["reply"] = picked.question, picked
         else:
             turn["meant"] = (
