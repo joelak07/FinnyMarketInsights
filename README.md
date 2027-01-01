@@ -1,14 +1,69 @@
 # FinnyMarketInsights
 
-FinnyMarketInsights shows a Consumer Market Insights analyst which products, brands and prices
-are winning in a market, and why. It processes live sales and customer reviews from a simulated
-personal care market in 16 countries, runs offline on one PC, and uses only free tools.
+[![CI](https://github.com/joelak07/FinnyMarketInsights/actions/workflows/ci.yml/badge.svg)](https://github.com/joelak07/FinnyMarketInsights/actions/workflows/ci.yml)
 
-Phases 1 to 5 are in place: the market generator, data contracts, Kafka, a schema registry, a
-Spark job that sorts every message into Delta Lake tables, an Airflow pipeline that turns them
-into the analyst's answer tables with dbt, a dashboard for the analyst, monitoring, and an
-assistant that answers questions in plain English with an AI model on the same PC. The
-[design](docs/architecture.md) covers the full platform, including the parts not built yet.
+FinnyMarketInsights shows a Consumer Market Insights analyst which products, brands and prices
+are winning in a market, and why. It is a complete data platform that runs offline on one 16 GB PC
+with free tools: live sales through Kafka and Spark, tested reports with Airflow and dbt,
+dashboards, monitoring, and an assistant that answers questions in plain English.
+
+The market is simulated: personal care products from 12 brands, sold in 16 countries. Because the
+generator writes down the true figures, every report can be checked against the right answer.
+
+![The market share page of the dashboard](docs/images/market-share.png)
+
+## How it works
+
+```mermaid
+flowchart LR
+  generator["Market generator<br/>Python"] -->|live events| kafka["Kafka and<br/>schema registry"]
+  generator -->|21 months of files| landing["Landing folder"]
+  contracts["Data contracts<br/>YAML"] -.->|schemas and rules| kafka
+  contracts -.-> lake
+  kafka -->|Spark streaming| lake["Delta Lake<br/>raw, clean, duplicates, quarantine"]
+  landing -->|Spark, started by Airflow| lake
+  lake -->|changed days only| postgres["Postgres<br/>star schema and answer tables, by dbt"]
+  postgres --> dashboard["Analyst dashboard<br/>Streamlit"]
+  postgres --> assistant["Ask Finny<br/>local model and pgvector"]
+  lake -.-> monitoring["Prometheus and Grafana"]
+  postgres -.-> monitoring
+```
+
+1. The generator sends sales, reviews and price changes, with late, repeated and broken records
+   mixed in on purpose.
+2. Spark checks each record against its data contract. Good records go to the clean table, repeats
+   to duplicates, and broken ones to quarantine with the reason.
+3. Airflow loads the files, checks that nothing was lost, copies the days that changed to Postgres,
+   and has dbt rebuild and test the reports.
+4. The analyst uses the dashboard, or asks Finny.
+
+## Results
+
+| What was tested | Result |
+| --- | --- |
+| History, 6.6 million sales lines over 638 days | Every day matches the answer key, for each brand |
+| Live stream, with Spark killed in the middle of its work | Every complete day matches the answer key |
+| Six events hidden in the data, such as a price rise that costs a brand market share | The reports show all six |
+| A schema change that would break existing readers | The registry refuses it |
+| A sale that arrives three days late | Only its own day is rebuilt |
+| Assistant, on 30 questions it was not tuned on | 21 right |
+| Memory | The largest mode is limited to 7.5 GB |
+
+## Design choices
+
+- **Contracts are the only place where fields and rules are defined.** The Kafka schemas, the Spark
+  checks, the Postgres columns and the descriptions in dbt are generated from them.
+- **Nothing is lost or counted twice.** Spark can repeat a batch after a crash, so every write is safe
+  to repeat. For every day, raw records must equal clean, duplicate and quarantined records together.
+- **The same day always gives the same events.** This makes restarts, rebuilds and the answer key
+  possible.
+- **Problems are kept and explained.** A broken record keeps its original content and the reason. A
+  sale of an unknown product or store is kept, and filled in once the product or store is on its list.
+- **The assistant is the last layer, and nothing depends on it.** Its model is small enough for a
+  2 GB GPU and gets about one question in three wrong, so it always shows its query or its reviews.
+
+The [design document](docs/architecture.md) has the data model, the trade-offs and the limits. All
+brands and figures are invented, so the findings say nothing about real products.
 
 ## Run it
 
@@ -134,6 +189,8 @@ docker compose exec postgres psql -U finny -c "select brand, market_share, share
 ```
 
 ## Ask Finny
+
+![A question to Finny, with its answer](docs/images/ask-finny.png)
 
 The dashboard's last page, **Ask Finny!**, answers questions such as "How much market share did Avelisse lose, and
 what do its customers complain about?" Start it once the reports are built, with Airflow stopped:

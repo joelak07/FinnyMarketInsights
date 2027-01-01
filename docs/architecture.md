@@ -148,6 +148,8 @@ What happens when a contract is broken depends on the problem:
 - **Incompatible schema change:** the schema registry refuses to register it, and the build fails.
 - **Unreadable record or broken rule:** the record goes to quarantine with its original content, the reason and its Kafka position. It can be replayed after a fix.
 - **Unknown product:** the sale is kept and marked “unknown product”, because the product list may simply be late. The next build fills it in.
+- **Unknown store:** the sale counts for the whole market, but for no country until its store is on the list. The next build fills it in.
+- **Impossible date:** a sale dated after the latest product list is kept, but no report counts it or takes its date as “today”.
 - **Late source:** an alert shows in Grafana, and reports show the date they are complete up to.
 
 ## Data model
@@ -190,21 +192,21 @@ Two details are easy to get wrong:
 
 ## Running on a 16GB PC
 
-The platform runs in three modes, one at a time, and the largest is planned at about 8 GB. Docker is capped at 10 GB, which leaves the rest for Windows.
+The platform runs in three modes, one at a time, and the largest is limited to 7.5 GB. Docker is capped at 10 GB, which leaves the rest for Windows.
 
 | Memory limit (GB) | Streaming | Batch | Assistant |
 | --- | --- | --- | --- |
-| Generator | 0.3 | – | – |
+| Generator | 0.5 | – | – |
 | Kafka and schema registry | 1.5 | – | – |
-| Spark | 3.0 | 3.0 | – |
-| Postgres | 1.0 | 1.5 | 1.5 |
-| Airflow | – | 2.5 | – |
+| Spark | 3.0 | – | – |
+| Postgres | – | 1.5 | 1.5 |
+| Airflow, with Spark and dbt | – | 5.0 | – |
 | Dashboard | – | 0.5 | 0.5 |
-| Prometheus and Grafana | 0.7 | 0.7 | – |
+| Prometheus and Grafana | 0.75 | 0.5 | – |
 | Ollama | – | – | 3.0 |
-| **Total** | **6.5** | **8.2** | **5.0** |
+| **Total** | **5.75** | **7.5** | **5.0** |
 
-These are planning limits, not measurements, and each build phase will test them. Airflow is the tightest: its standard Docker setup asks for at least 4 GB, so this design uses the lighter LocalExecutor without Celery or Redis. Airflow, Spark and dbt share one container with a 5 GB limit, and used 3.4 GB at most in tests. The history is loaded in parts of 500,000 rows, because loading all 6.6 million sales at once ran out of memory. A container per task would need access to Docker itself, which means control of the whole PC.
+These are the limits set in `docker-compose.yml`. The batch mode runs Grafana without Prometheus. Airflow is the tightest: its standard Docker setup asks for at least 4 GB, so this design uses the lighter LocalExecutor without Celery or Redis. Airflow, Spark and dbt share one container with a 5 GB limit, and used 3.4 GB at most in tests. The history is loaded in parts of 500,000 rows, because loading all 6.6 million sales at once ran out of memory. A container per task would need access to Docker itself, which means control of the whole PC.
 
 The internet is needed once, to download the Docker images and models. After that, everything works offline.
 
@@ -266,7 +268,7 @@ The data is simulated, so its findings say nothing about real brands. Review tex
 
 ### Versions
 
-The newest releases on 26 December 2026 were PySpark 4.3.0, Delta Lake 4.5.0, Airflow 3.4.1 and dbt-postgres 1.11.0. Delta Lake 4.5.0 accepts PySpark 4.1 to 4.3. Versions will be fixed in phase 1, once they are tested together.
+The newest releases on 26 December 2026 were PySpark 4.3.0, Delta Lake 4.5.0, Airflow 3.4.1 and dbt-postgres 1.11.0. Delta Lake 4.5.0 accepts PySpark 4.1 to 4.3. These are the versions the project uses.
 
 ### Sources
 
