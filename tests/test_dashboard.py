@@ -1,11 +1,12 @@
-"""Open every dashboard page and try its choices. Needs the finished reports in Postgres.
+"""Open every dashboard page and try its choices.
 
-uv run pytest -m reports
+Those marked `reports` need the finished reports in Postgres: uv run pytest -m reports
 """
 
 import json
 import os
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,15 @@ def open_page(title: str) -> AppTest:
     page = AppTest.from_function(show, args=(title,), default_timeout=60).run()
     assert not page.exception, page.exception
     return page
+
+
+@pytest.mark.parametrize("month", range(1, 13))
+def test_the_last_three_months_are_always_three(month):
+    import app
+
+    start = app.last_months(date(2026, month, 28), 3)
+    assert start.day == 1
+    assert (2026 - start.year) * 12 + month - start.month == 2
 
 
 @pytest.mark.reports

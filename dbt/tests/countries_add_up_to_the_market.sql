@@ -1,6 +1,11 @@
--- No sale may get lost on the way to the country tables, for example through an unknown store.
+-- No sale may get lost on the way to the country tables. Only those of unknown stores are left out.
 with whole as (
-    select sum(revenue) as revenue from {{ ref('sales_by_day') }} where comparison = 'this year'
+    select sum(revenue) - (
+        select coalesce(sum(revenue), 0) from {{ ref('agg_country_monthly') }}
+        where comparison = 'this year' and country = 'Unknown'
+    ) as revenue
+    from {{ ref('sales_by_day') }}
+    where comparison = 'this year'
 )
 
 select whole.revenue, country.revenue as countries, region.revenue as regions

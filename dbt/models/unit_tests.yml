@@ -1,0 +1,94 @@
+version: 2
+
+# Small made-up cases that the simulated market never produces. They run as part of dbt build.
+unit_tests:
+  - name: a_sale_with_an_impossible_date_does_not_move_the_report_day
+    model: report_day
+    given:
+      - input: source('lake', 'day_load')
+        rows:
+          - {source: sales_line, event_date: 2026-09-30, from_file: true}
+          - {source: sales_line, event_date: 2026-10-01, from_file: false}
+          - {source: sales_line, event_date: 2026-10-02, from_file: false}
+          - {source: sales_line, event_date: 2099-01-01, from_file: false}
+      - input: source('lake', 'product_list')
+        rows:
+          - {product_id: P00001, file_date: 2026-10-01}
+          - {product_id: P00001, file_date: 2026-10-02}
+    expect:
+      rows:
+        - {report_date: 2026-10-01}
+
+  - name: a_sale_of_an_unknown_store_is_kept
+    model: fct_sales
+    overrides:
+      macros: {is_incremental: false}
+    given:
+      - input: source('lake', 'sales_line')
+        rows:
+          - {event_id: a, event_date: 2026-10-01, store_id: S999, product_id: P00001, line_type: sale, quantity: 2, unit_price: 5}
+      - input: source('lake', 'day_load')
+        rows:
+          - {source: sales_line, event_date: 2026-10-01, load_id: 1}
+      - input: ref('dim_product')
+        rows: []
+      - input: ref('dim_store')
+        rows:
+          - {store_id: S001, retailer_id: R01}
+    expect:
+      rows:
+        - {event_id: a, store_id: S999, retailer_id: unknown, revenue: "10.00"}
+
+  - name: a_day_is_rebuilt_once_its_store_is_on_the_list
+    model: fct_sales
+    overrides:
+      macros: {is_incremental: true}
+    given:
+      - input: source('lake', 'sales_line')
+        rows:
+          - {event_id: a, event_date: 2026-10-01, store_id: S999, product_id: P00001, line_type: sale, quantity: 2, unit_price: 5}
+          - {event_id: b, event_date: 2026-10-02, store_id: S001, product_id: P00001, line_type: sale, quantity: 1, unit_price: 5}
+      - input: source('lake', 'day_load')
+        rows:
+          - {source: sales_line, event_date: 2026-10-01, load_id: 1}
+          - {source: sales_line, event_date: 2026-10-02, load_id: 1}
+      - input: ref('dim_product')
+        rows: []
+      - input: ref('dim_store')
+        rows:
+          - {store_id: S001, retailer_id: R01}
+          - {store_id: S999, retailer_id: R05}
+      # As SQL, because on the first build this table doesn't exist yet to take the types from.
+      - input: this
+        format: sql
+        rows: |
+          select date '2026-10-01' as event_date, 'S999' as store_id, 'unknown' as retailer_id,
+              'P00001' as product_id, 'unknown' as product_key, 1 as load_id
+          union all
+          select date '2026-10-02', 'S001', 'R01', 'P00001', 'unknown', 1
+    expect:
+      rows:
+        - {event_id: a, retailer_id: R05}
+
+  - name: a_sale_that_moves_to_a_retailer_with_other_sales_is_noticed
+    model: agg_sales_daily
+    overrides:
+      macros: {is_incremental: true}
+    given:
+      - input: ref('fct_sales')
+        rows:
+          - {event_date: 2026-10-01, retailer_id: R05, product_id: P00001, product_key: k, load_id: 1, line_type: sale, quantity: 1, net_units: 1, revenue: 5}
+          - {event_date: 2026-10-01, retailer_id: R05, product_id: P00001, product_key: k, load_id: 1, line_type: sale, quantity: 1, net_units: 1, revenue: 5}
+          - {event_date: 2026-10-02, retailer_id: R05, product_id: P00001, product_key: k, load_id: 1, line_type: sale, quantity: 1, net_units: 1, revenue: 5}
+      - input: this
+        format: sql
+        rows: |
+          select date '2026-10-01' as event_date, 'R05' as retailer_id, 'P00001' as product_id,
+              'k' as product_key, 1 as load_id, 1 as lines
+          union all
+          select date '2026-10-01', 'unknown', 'P00001', 'k', 1, 1
+          union all
+          select date '2026-10-02', 'R05', 'P00001', 'k', 1, 1
+    expect:
+      rows:
+        - {event_date: 2026-10-01, retailer_id: R05, lines: 2, revenue: 10}

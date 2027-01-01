@@ -57,8 +57,16 @@ tests:
     promql_expr_test:
       - {expr: 'count(ALERTS)', eval_time: 5m, exp_samples: []}
       - expr: count by (alertname) (ALERTS{alertstate="firing"})
-        eval_time: 8m
+        eval_time: 9m
         exp_samples: [{labels: '{alertname="NoNewData"}', value: 1}]
+
+  - name: The stack starts again after a day, and new messages arrive
+    interval: 1m
+    input_series:
+      - {series: 'finny_last_message_timestamp_seconds{topic="sales_line"}', values: -86400 60+60x10}
+    promql_expr_test:
+      - {expr: 'count(ALERTS{alertstate="firing"})', eval_time: 1m, exp_samples: []}
+      - {expr: 'count(ALERTS)', eval_time: 5m, exp_samples: []}
 
   - name: One record in twenty is broken
     interval: 1m

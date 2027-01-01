@@ -6,16 +6,19 @@
     indexes=[{'columns': ['event_date']}]
 ) }}
 with days as (
-    select distinct sales.event_date
-    from {{ ref('fct_sales') }} as sales
     {%- if is_incremental() %}
-    where not exists (
-        select 1
-        from {{ this }} as built
-        where built.event_date = sales.event_date
-            and built.load_id = sales.load_id
-            and built.product_key = sales.product_key
-    )
+    -- With the number of lines, because a sale can move to a retailer or product that has others.
+    select distinct changed.event_date
+    from (
+        select event_date, retailer_id, product_id, product_key, load_id, count(*) as lines
+        from {{ ref('fct_sales') }}
+        group by event_date, retailer_id, product_id, product_key, load_id
+        except
+        select event_date, retailer_id, product_id, product_key, load_id, lines
+        from {{ this }}
+    ) as changed
+    {%- else %}
+    select distinct event_date from {{ ref('fct_sales') }}
     {%- endif %}
 )
 

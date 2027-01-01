@@ -1,10 +1,11 @@
 -- Sales per month, country and product, with product details as they are today. The month that the
 -- report date falls in has two rows for last year: the days that are compared, and the rest.
+-- Sales of a store that is on no list yet are in the country 'Unknown'.
 select
     calendar.month_start,
     calendar.comparison,
-    store.region,
-    store.country,
+    coalesce(store.region, 'Unknown') as region,
+    coalesce(store.country, 'Unknown') as country,
     sales.product_id,
     coalesce(product.brand, 'Unknown') as brand,
     coalesce(product.category, 'Unknown') as category,
@@ -14,7 +15,7 @@ select
     sum(sales.revenue) as revenue
 from {{ ref('fct_sales') }} as sales
 inner join {{ ref('dim_date') }} as calendar on sales.event_date = calendar.date_day
-inner join {{ ref('dim_store') }} as store on sales.store_id = store.store_id
+left join {{ ref('dim_store') }} as store on sales.store_id = store.store_id
 cross join {{ ref('report_day') }} as report_day
 left join {{ ref('dim_product') }} as product
     on sales.product_id = product.product_id and product.is_current

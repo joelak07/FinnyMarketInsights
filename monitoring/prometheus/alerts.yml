@@ -19,8 +19,10 @@ groups:
         annotations:
           summary: "{{ $labels.topic }}: records take longer to arrive than the contract allows."
 
+      # After a restart the last message can be days old. The wait gives Spark time to read new ones.
       - alert: NoNewData
         expr: time() - max(finny_last_message_timestamp_seconds) > 300
+        for: 2m
         annotations:
           summary: Nothing has arrived for 5 minutes. Is the generator running?
 

@@ -9,5 +9,5 @@ select
     sum(revenue) as revenue,
     sum(units) as units
 from {{ ref('agg_country_monthly') }}
-where category != 'Unknown'
+where category != 'Unknown' and country != 'Unknown'
 group by month_start, region, country, category, brand

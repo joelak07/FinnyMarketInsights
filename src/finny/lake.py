@@ -143,11 +143,16 @@ def balance(spark: SparkSession, tables: Tables) -> tuple[list[dict], list[str]]
     return days, problems
 
 
-def finished_totals(spark: SparkSession, tables: Tables) -> tuple[dict, DataFrame]:
-    """Records per table, and the broken ones themselves. Only finished Kafka batches count."""
+def finished_totals(spark: SparkSession, tables: Tables) -> tuple[dict, DataFrame, float | None]:
+    """Records per table, the broken ones themselves, and when Kafka received the newest record.
+
+    Only finished Kafka batches count.
+    """
     last = tables.last_batch()
     frames = {layer: tables.read(spark, layer).where(F.col("batch_id") <= last) for layer in LAYERS}
-    return {layer: frame.count() for layer, frame in frames.items()}, frames["quarantine"]
+    newest = frames["raw"].agg(F.max("kafka_time").cast("double")).first()[0]
+    records = {layer: frame.count() for layer, frame in frames.items()}
+    return records, frames["quarantine"], newest
 
 
 def balance_files(spark: SparkSession, tables: Tables) -> tuple[dict, list[str]]:

@@ -1,7 +1,13 @@
--- For each month, brand and category, the countries together must be the whole market.
+-- For each month, brand and category, the countries and the unknown stores together must be the
+-- whole market.
 with countries as (
     select period_start, category, brand, sum(revenue) as revenue, sum(units) as units
-    from {{ ref('mart_country_months') }}
+    from (
+        select period_start, category, brand, revenue, units from {{ ref('mart_country_months') }}
+        union all
+        select month_start, category, brand, revenue, units from {{ ref('agg_country_monthly') }}
+        where country = 'Unknown' and category != 'Unknown'
+    ) as sales
     group by period_start, category, brand
 ),
 

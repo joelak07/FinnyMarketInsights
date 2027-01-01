@@ -228,9 +228,12 @@ def test_the_measurements_continue_after_a_restart(spark, tables, sales):
     assert first["finny_allowed_delay_seconds",] == contract.latency_seconds
 
     after = StreamMetrics()  # What a restarted stream does.
-    records, quarantine = lake.finished_totals(spark, tables)
-    after.start(contract, records, stream._by_reason(quarantine))
+    records, quarantine, newest = lake.finished_totals(spark, tables)
+    after.start(contract, records, stream._by_reason(quarantine), newest)
     second = measured(after)
+    # Without this, nobody would notice that the generator is down as well.
+    last_message = ("finny_last_message_timestamp_seconds",)
+    assert second[last_message] == first[last_message]
     assert {k: n for k, n in second.items() if k[0].endswith("_total")} == {
         k: n for k, n in first.items() if k[0].endswith("_total")
     }

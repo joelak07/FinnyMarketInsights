@@ -14,7 +14,7 @@ with brands as (
         coalesce(sum(units_sold) filter (where comparison = 'this year'), 0) as units_sold,
         coalesce(sum(units_returned) filter (where comparison = 'this year'), 0) as units_returned
     from {{ ref('agg_country_monthly') }}
-    where comparison is not null and category != 'Unknown'
+    where comparison is not null and category != 'Unknown' and country != 'Unknown'
     group by region, country, category, brand
 ),
 

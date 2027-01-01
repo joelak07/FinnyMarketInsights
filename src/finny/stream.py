@@ -256,8 +256,8 @@ def run(
         lookup = partial(kafka.writer_schema, client, name=contract.name)
         after = partial(_crash, crash_after)
         if metrics:
-            records, broken = finished_totals(spark, tables)
-            metrics.start(contract, records, _by_reason(broken))
+            records, broken, newest = finished_totals(spark, tables)
+            metrics.start(contract, records, _by_reason(broken), newest)
         write = partial(_write_batch, tables=tables, lookup=lookup, after=after, metrics=metrics)
         messages = (
             spark.readStream.format("kafka")

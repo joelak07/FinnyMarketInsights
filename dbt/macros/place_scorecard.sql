@@ -14,6 +14,7 @@ with sales as (
         sum(units_returned) filter (where comparison = 'this year')::numeric
             / sum(units_sold) filter (where comparison = 'this year') as return_rate
     from {{ ref('agg_country_monthly') }}
+    where country != 'Unknown'
     group by {{ names }}
 ),
 

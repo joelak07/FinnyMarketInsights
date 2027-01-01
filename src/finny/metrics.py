@@ -37,10 +37,18 @@ class StreamMetrics(Collector):
         self._received: dict[str, float] = {}
         self._queries: list = []
 
-    def start(self, contract: Contract, records: dict[str, int], reasons: dict[str, int]) -> None:
-        """Set where a topic's totals begin."""
+    def start(
+        self,
+        contract: Contract,
+        records: dict[str, int],
+        reasons: dict[str, int],
+        newest: float | None = None,
+    ) -> None:
+        """Set where a topic's totals begin. `newest` is when its last message was received."""
         with self._lock:
             self._allowed[contract.name] = contract.latency_seconds
+            if newest is not None:
+                self._received[contract.name] = newest
             for layer, count in records.items():
                 self._records[contract.name, layer] = count
             # Known reasons start at zero, so the first broken record shows as a rise.

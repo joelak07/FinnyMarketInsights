@@ -4,8 +4,9 @@ with days as (
     from (
         select
             date_trunc('year', min(event_date))::date as first_day,
-            (date_trunc('year', max(event_date)) + interval '1 year - 1 day')::date as last_day
+            (date_trunc('year', max(report_date)) + interval '1 year - 1 day')::date as last_day
         from {{ source('lake', 'day_load') }}
+        cross join {{ ref('report_day') }}
         where source = 'sales_line'
     ) as span
 )

@@ -19,6 +19,12 @@ with days as (
         and built.event_date >= product.valid_from
         and built.event_date < product.valid_to
     where built.product_key != coalesce(product.product_key, 'unknown')
+    union
+    -- The same for stores.
+    select built.event_date
+    from (select distinct event_date, store_id, retailer_id from {{ this }}) as built
+    left join {{ ref('dim_store') }} as store on built.store_id = store.store_id
+    where built.retailer_id != coalesce(store.retailer_id, 'unknown')
     {%- endif %}
 )
 
@@ -28,7 +34,7 @@ select
     sales.event_time,
     sales.receipt_id,
     sales.store_id,
-    store.retailer_id,
+    coalesce(store.retailer_id, 'unknown') as retailer_id,
     sales.product_id,
     coalesce(product.product_key, 'unknown') as product_key,
     sales.line_type,

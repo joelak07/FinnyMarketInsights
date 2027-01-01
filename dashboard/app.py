@@ -6,7 +6,7 @@ Run it with: docker compose up -d dashboard, then open http://127.0.0.1:8501
 from __future__ import annotations
 
 import re
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
 import altair as alt
@@ -16,7 +16,7 @@ import psycopg
 import reports
 import streamlit as st
 
-from finny.assistant import answer
+from finny.assistant import answer, months
 
 # The company the analyst works for. All other companies are its competitors.
 COMPANY = "Castellan Brands"
@@ -28,6 +28,11 @@ MEASURES = {"Revenue": ("revenue", "$,.3s"), "Units": ("units", ",.3s")}
 
 def day(value: date) -> str:
     return f"{value.day} {value:%B %Y}"
+
+
+def last_months(today: date, count: int) -> date:
+    """The first day of the last `count` calendar months, counting the one today is in."""
+    return months.first_day(months.number(today) - count + 1)
 
 
 def signed(value: float, unit: str = "%") -> str:
@@ -362,7 +367,7 @@ def reviews_page() -> None:
     today = reports.report_date()
     periods = {
         "This year": date(today.year, 1, 1),
-        "Last 3 months": (today.replace(day=1) - timedelta(days=62)).replace(day=1),
+        "Last 3 months": last_months(today, 3),
         "All time": date(2000, 1, 1),
     }
     start = periods[right.selectbox("Period", list(periods))]
