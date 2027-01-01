@@ -52,7 +52,11 @@ def reviews_match(found: list[dict], expected: dict) -> bool:
     """At least four of the first five reviews must be about the right thing."""
     low, high = reviews.STARS[expected.get("stars", "any")]
     good = [
-        all(review[name] == expected[name] for name in ("brand", "category") if name in expected)
+        all(
+            review[name] == expected[name]
+            for name in ("brand", "category", "country")
+            if name in expected
+        )
         and low <= review["rating"] <= high
         and ("theme" not in expected or expected["theme"] in review["themes"])
         for review in found[:5]
@@ -120,8 +124,8 @@ def run(path: Path, output: Path | None = None) -> int:
             "",
             "Made by `finny score` from the questions and right answers in",
             "[questions.yml](questions.yml). They were written before the last round of tuning,",
-            "and nothing has been tuned on them. They ask nothing about countries or regions. An",
-            "earlier version got 18 of 30 in a first exam, whose questions then became",
+            "and nothing has been tuned on them. The version before that tuning got 19 of 30 on",
+            "these questions. Two earlier exams, with 18 and 21 of 30 right, are now",
             "[practice](practice.yml).",
             "",
             "| Kind of question | Right | Asked |",

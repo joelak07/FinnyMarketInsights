@@ -449,6 +449,81 @@ def test_the_others_continue_the_list(monkeypatch):
     assert answer.others("what about others", None) is None
 
 
+def test_one_is_picked_from_the_list_before(monkeypatch):
+    monkeypatch.setattr(sql, "run", lambda query: sql.Answer(query, ["product_name"], [("B",)]))
+    shown = sql.Answer("", ["product_name"], [("A",), ("B",)])
+    products = answer.Reply("what shampoos do we have", figures=shown)
+    best = answer.from_list("which is performing best", products, NAMES)
+    assert "product_name IN ('A', 'B')" in best.figures.query
+    assert "ORDER BY revenue_growth DESC LIMIT 1" in best.figures.query
+    worst = answer.from_list("and which is the worst?", best, NAMES)
+    assert "product_name IN ('A', 'B')" in worst.figures.query  # Still the whole list.
+    assert "ORDER BY revenue_growth ASC LIMIT 1" in worst.figures.query
+    sells = answer.from_list("which one sells the most", products, NAMES)
+    assert "ORDER BY revenue DESC LIMIT 1" in sells.figures.query
+
+    shown = sql.Answer("", ["brand", "revenue"], [("Corvane", 1), ("Tindrel", 2)])
+    brands = answer.Reply("Which brands are growing in Germany?", figures=shown)
+    query = answer.from_list("which has the best return rate", brands, NAMES).figures.query
+    assert "country IN ('Germany')" in query and "brand IN ('Corvane', 'Tindrel')" in query
+    assert "ORDER BY return_rate ASC" in query  # Few returns are good.
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["which brand is the best", "which is growing in Germany", "how is it doing", "which is it"],
+)
+def test_other_questions_after_a_list_stay_as_they_are(question):
+    shown = sql.Answer("", ["product_name"], [("A",), ("B",)])
+    assert not answer.from_list(question, answer.Reply("list them", figures=shown), NAMES)
+    assert not answer.from_list("which is the best", None, NAMES)
+
+
+def test_it_is_put_next_to_the_others(monkeypatch):
+    monkeypatch.setattr(sql, "run", lambda query: sql.Answer(query, ["x"], [("B",)]))
+    query = "SELECT product_name, units FROM mart_product_yoy ORDER BY units DESC LIMIT 1"
+    best = answer.Reply("most sold product", figures=sql.Answer(query, ["x"], [("B", 1)]))
+    for question in (
+        "compare it with the others",
+        "how does it compare to the rest?",
+        "Compare this with other products",
+    ):
+        reply = answer.against_others(question, best, NAMES)
+        assert reply.figures.query == query.replace("LIMIT 1", "LIMIT 20"), question
+
+    one = answer.Reply("How is Corvane doing in Germany?", figures=sql.Answer("", ["x"], [("B",)]))
+    query = answer.against_others("compare it with its competitors", one, NAMES).figures.query
+    assert "country IN ('Germany')" in query and "Corvane" not in query
+    product = "Corvane Repair Shampoo 400ml"
+    query = answer.against_others(f"compare {product} with the others", None, NAMES).figures.query
+    assert f"(product_name = '{product}') DESC" in query and "category = 'Shampoo'" in query
+    assert answer.against_others("compare it with the others", None, NAMES).message
+    assert not answer.against_others("compare it with Tindrel", best, NAMES)
+    assert not answer.against_others("compare it with last year", best, NAMES)
+
+
+def test_we_are_the_brands_of_the_company(monkeypatch):
+    monkeypatch.setattr(sql, "run", lambda query: sql.Answer(query))
+    ours = ["Corvane", "Tindrel"]
+    for question in ("what shampoos do we have", "list our shampoos", "Which shampoo do we sell?"):
+        query = answer.our_list(question, ours, NAMES).figures.query
+        assert "brand IN ('Corvane', 'Tindrel') AND category IN ('Shampoo')" in query, question
+    assert (
+        "FROM mart_brand_scorecard"
+        in answer.our_list("what are our brands", ours, NAMES).figures.query
+    )
+    assert not answer.our_list("what shampoos are there", ours, NAMES)
+    assert not answer.our_list("what problems do we have", ours, NAMES)
+    assert answer.with_our_brands("how are we doing", ours, NAMES) == (
+        "how are Corvane and Tindrel doing"
+    )
+    assert answer.with_our_brands("how much did we sell in Germany", ours, NAMES) == (
+        "what is the revenue of Corvane and Tindrel in Germany"
+    )
+    for question in ("how is Corvane doing in the US", "what do we know about Corvane"):
+        assert answer.with_our_brands(question, ours, NAMES) == question
+
+
 def test_small_talk_is_not_a_question():
     for text in ("hellow", "Hello!", "hi there", "hey"):
         assert answer.answer(text).message.startswith("Hello!")

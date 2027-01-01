@@ -46,7 +46,7 @@ flowchart LR
 | Six events hidden in the data, such as a price rise that costs a brand market share | The reports show all six |
 | A schema change that would break existing readers | The registry refuses it |
 | A sale that arrives three days late | Only its own day is rebuilt |
-| Assistant, on 30 questions it was not tuned on | 21 right |
+| Assistant, on 30 questions it was not tuned on | 25 right |
 | Memory | The largest mode is limited to 7.5 GB |
 
 ## Design choices
@@ -60,7 +60,7 @@ flowchart LR
 - **Problems are kept and explained.** A broken record keeps its original content and the reason. A
   sale of an unknown product or store is kept, and filled in once the product or store is on its list.
 - **The assistant is the last layer, and nothing depends on it.** Its model is small enough for a
-  2 GB GPU and gets about one question in three wrong, so it always shows its query or its reviews.
+  2 GB GPU and got 5 of 30 test questions wrong, so it always shows its query or its reviews.
 
 The [design document](docs/architecture.md) has the data model, the trade-offs and the limits. All
 brands and figures are invented, so the findings say nothing about real products.
@@ -212,17 +212,22 @@ COMPOSE_FILE=docker-compose.yml;docker-compose.gpu.yml
 On a laptop with a 2 GB GPU, answers take 2 to 5 seconds. Without the GPU, the first took 46 seconds
 and the next one 7.
 
-**It got 21 of 30 test questions right.** It does well on reviews (6 of 7) and on questions about
-figures and reviews together (5 of 5), and less well on figures alone (10 of 18). The model is small enough for a 2 GB
-GPU, so it makes mistakes. That is why the page always shows the query, and why the other pages don't
-use it. [Every question and result](assistant/SCORE.md) is listed. To repeat the test, run
-`uv run finny score`. Later runs also gave 21, but not always on the same questions. The test asks
-nothing about countries. On 10 practice questions about places, it got 9 right.
+**It got 25 of 30 test questions right:** 14 of 18 on figures, 6 of 7 on reviews, and 5 of 5 on both
+together. Before the last round of tuning, it got 19 of the same 30. The gain came from code, not from
+the model: rankings, counts and price changes follow fixed patterns, so code now writes those queries.
+It answered 14 of the 18 figure questions that way, all of them right. The model wrote the queries for
+the other four and got all four wrong, because a model that fits a 2 GB GPU makes mistakes. That is
+why the page always shows the query, and why the other pages don't use the assistant.
+
+The questions were written before the tuning and not used for it, but by the same developer as the
+code, so questions from other people may score lower. [Every question and
+result](assistant/SCORE.md) is listed. To repeat the test, run `uv run finny score`.
 
 How it works:
 
 1. The question is sorted by the example questions that mean nearly the same.
-2. For figures, the model writes a query for one table. If Postgres refuses it, the model gets the
+2. For figures, code writes the query if it understands every word of the question. Otherwise the
+   model writes a query for one table. If Postgres refuses it, the model gets the
    reason and tries again.
 3. For reviews, pgvector finds the closest ones, and the model sums them up. Every statement names
    its reviews, and statements that share no words with them are dropped.

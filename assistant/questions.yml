@@ -1,84 +1,85 @@
-# The exam: 30 questions, written before the last round of tuning and answered once, after it.
+# The exam: 30 questions, written before the last round of tuning. It was answered once before that
+# round and once after it, and nobody looked at single answers in between.
 # Never use them as examples in a prompt, and never change the assistant because of one of them.
 # Practise on practice.yml instead.
 #
 # sql: a query with the right answer, or several if more than one reading is fair
 # rows: `all` if the answer must hold exactly these rows. Otherwise they must come first
 # reviews: what at least four of the first five reviews found must have in common
-- question: Which company owns the brand with the best rating?
-  sql: SELECT owner FROM marts.mart_brand_scorecard ORDER BY rating DESC LIMIT 1
-- question: Which three brands bring in the most money?
-  sql: SELECT brand FROM marts.mart_brand_scorecard ORDER BY revenue DESC LIMIT 3
-- question: What is Halcyra's market share?
-  sql: SELECT market_share FROM marts.mart_brand_scorecard WHERE brand = 'Halcyra'
-- question: Which brands earned less than they did last year?
-  sql: SELECT brand FROM marts.mart_brand_scorecard WHERE revenue < revenue_last_year
+- question: Which two brands have the lowest return rate?
+  sql: SELECT brand FROM marts.mart_brand_scorecard ORDER BY return_rate LIMIT 2
+- question: How many brands grew this year?
+  sql:
+    - SELECT count(*) FROM marts.mart_brand_scorecard WHERE revenue_growth > 0
+    - SELECT count(*) FROM (SELECT brand FROM marts.mart_brand_share WHERE period_type = 'year to date' GROUP BY brand HAVING sum(units) > sum(units_last_year)) AS grew
+- question: Which owner has the largest market share?
+  sql: SELECT owner FROM marts.mart_brand_scorecard GROUP BY owner ORDER BY sum(revenue) DESC LIMIT 1
+- question: How many units did Brackwater sell this year?
+  sql: SELECT sum(units) FROM marts.mart_brand_share WHERE period_type = 'year to date' AND brand = 'Brackwater'
+- question: What is the top sunscreen by revenue?
+  sql: SELECT product_name FROM marts.mart_product_yoy WHERE category = 'Sunscreen' ORDER BY revenue DESC LIMIT 1
+- question: Which body wash products sold fewer units than last year?
+  sql:
+    - SELECT product_name FROM marts.mart_product_yoy WHERE category = 'Body wash' AND units < units_last_year
+    - SELECT product_name FROM marts.mart_product_yoy WHERE category = 'Body wash' AND units_growth < 0
   rows: all
-- question: Which brand's rating dropped the most since last year?
-  sql: SELECT brand FROM marts.mart_brand_scorecard ORDER BY rating - rating_last_year LIMIT 1
-- question: How many brands are priced above the market average?
-  sql: SELECT count(*) FROM marts.mart_brand_scorecard WHERE price_index > 1
-- question: Which brand got the fewest reviews this year?
-  sql: SELECT brand FROM marts.mart_brand_scorecard ORDER BY reviews LIMIT 1
-- question: Which brand gained the most share in sunscreen this year?
-  sql: SELECT brand FROM marts.mart_brand_share WHERE period_type = 'year to date' AND category = 'Sunscreen' ORDER BY share_change_points DESC LIMIT 1
-- question: What was Avelisse's share of face cream in February 2026?
-  sql: SELECT revenue_share FROM marts.mart_brand_share WHERE period_type = 'month' AND period_start = '2026-02-01' AND category = 'Face cream' AND brand = 'Avelisse'
-- question: Which category brings in the most revenue this year?
-  sql: SELECT category FROM marts.mart_brand_share WHERE period_type = 'year to date' GROUP BY category ORDER BY sum(revenue) DESC LIMIT 1
-- question: Which brand leads the body wash category in units this year?
-  sql: SELECT brand FROM marts.mart_brand_share WHERE period_type = 'year to date' AND category = 'Body wash' ORDER BY units DESC LIMIT 1
-- question: What is the best-selling shampoo this year?
+- question: How many face creams does Avelisse sell?
+  sql: SELECT count(*) FROM marts.mart_product_yoy WHERE category = 'Face cream' AND brand = 'Avelisse'
+- question: Which four products of Castellan Brands earn the most?
+  sql: SELECT product_name FROM marts.mart_product_yoy WHERE owner = 'Castellan Brands' ORDER BY revenue DESC LIMIT 4
+- question: When was Kestrelle's newest product launched?
+  sql: SELECT max(launch_date) FROM marts.mart_product_yoy WHERE brand = 'Kestrelle'
+- question: Which category grew the fastest this year?
   sql:
-    - SELECT product_name FROM marts.mart_product_yoy WHERE category = 'Shampoo' ORDER BY units DESC LIMIT 1
-    - SELECT product_name FROM marts.mart_product_yoy WHERE category = 'Shampoo' ORDER BY revenue DESC LIMIT 1
-- question: How many sunscreens are on sale?
-  sql: SELECT count(*) FROM marts.mart_product_yoy WHERE category = 'Sunscreen'
-- question: Which Fennimore Bay product grew the most?
+    - SELECT category FROM marts.mart_brand_share WHERE period_type = 'year to date' GROUP BY category ORDER BY sum(revenue) / sum(revenue_last_year) DESC LIMIT 1
+    - SELECT category FROM marts.mart_brand_share WHERE period_type = 'year to date' GROUP BY category ORDER BY sum(units) / sum(units_last_year) DESC LIMIT 1
+- question: Which brand had the biggest share of body wash in May 2026?
+  sql: SELECT brand FROM marts.mart_brand_share WHERE period_type = 'month' AND period_start = '2026-05-01' AND category = 'Body wash' ORDER BY revenue_share DESC LIMIT 1
+- question: How many Avelisse products got a price increase in March 2026?
+  sql: SELECT count(DISTINCT product_name) FROM marts.mart_price_impact WHERE brand = 'Avelisse' AND price_change > 0 AND change_date BETWEEN '2026-03-01' AND '2026-03-31'
+- question: How many reviews complain about packaging this year?
+  sql: SELECT sum(negative_reviews) FROM marts.mart_review_themes WHERE theme = 'packaging' AND month_start >= '2026-01-01'
+- question: Which country has the most satisfied customers?
+  sql: SELECT country FROM marts.mart_country_scorecard ORDER BY rating DESC LIMIT 1
+- question: How many units were sold in Brazil this year?
+  sql: SELECT units FROM marts.mart_country_scorecard WHERE country = 'Brazil'
+- question: What is Kestrelle's strongest category in Germany?
   sql:
-    - SELECT product_name FROM marts.mart_product_yoy WHERE brand = 'Fennimore Bay' AND revenue_growth IS NOT NULL ORDER BY revenue_growth DESC LIMIT 1
-    - SELECT product_name FROM marts.mart_product_yoy WHERE brand = 'Fennimore Bay' AND units_growth IS NOT NULL ORDER BY units_growth DESC LIMIT 1
-- question: Which products are new this year?
+    - SELECT category FROM marts.mart_country_brands WHERE brand = 'Kestrelle' AND country = 'Germany' ORDER BY revenue DESC LIMIT 1
+    - SELECT category FROM marts.mart_country_brands WHERE brand = 'Kestrelle' AND country = 'Germany' ORDER BY units DESC LIMIT 1
+    - SELECT category FROM marts.mart_country_brands WHERE brand = 'Kestrelle' AND country = 'Germany' ORDER BY revenue_share DESC LIMIT 1
+- question: Which three countries have the lowest growth?
   sql:
-    - SELECT product_name FROM marts.mart_product_yoy WHERE is_new AND brand != 'Unknown'
-    - SELECT product_name FROM marts.mart_product_yoy WHERE is_new
-  rows: all
-- question: What was the largest price rise for a Corvane product?
-  sql: SELECT max(price_change) FROM marts.mart_price_impact WHERE brand = 'Corvane'
-- question: How many units did Avelisse sell in the four weeks after its price changes in March 2026?
-  sql:
-    - SELECT sum(units_after) FROM marts.mart_price_impact WHERE brand = 'Avelisse' AND change_date BETWEEN '2026-03-01' AND '2026-03-31'
-    - SELECT sum(units_after) FROM marts.mart_price_impact WHERE brand = 'Avelisse' AND change_date BETWEEN '2026-03-01' AND '2026-03-31' AND NOT follows_promotion
-- question: How many negative reviews did Corvane get about scent?
-  sql:
-    - SELECT sum(negative_reviews) FROM marts.mart_review_themes WHERE brand = 'Corvane' AND theme = 'scent'
-    - SELECT sum(negative_reviews) FROM marts.mart_review_themes WHERE brand = 'Corvane' AND theme = 'scent' AND month_start >= '2026-01-01'
-- question: What are Elmsworth customers unhappy with?
-  reviews: {brand: Elmsworth, stars: low}
-- question: What do buyers appreciate about Fennimore Bay face cream?
-  reviews: {brand: Fennimore Bay, category: Face cream, stars: high}
-- question: Does Kestrelle shampoo smell nice?
-  reviews: {brand: Kestrelle, category: Shampoo, theme: scent}
-- question: Does the pump on Juniper Vale bottles work?
-  reviews: {brand: Juniper Vale, theme: packaging}
-- question: Is Avelisse worth the money according to its buyers?
-  reviews: {brand: Avelisse, theme: value}
-- question: Did anyone say Halcyra did nothing for them?
-  reviews: {brand: Halcyra, theme: results, stars: low}
-- question: Is Brackwater sunscreen sticky?
-  reviews: {brand: Brackwater, category: Sunscreen, theme: texture}
-- question: What is Morrowfen's rating, and what are its worst reviews about?
-  sql: SELECT rating FROM marts.mart_brand_scorecard WHERE brand = 'Morrowfen'
-  reviews: {brand: Morrowfen, stars: low}
-- question: How much did Tindrel earn this year, and what do people like about it?
-  sql: SELECT revenue FROM marts.mart_brand_scorecard WHERE brand = 'Tindrel'
-  reviews: {brand: Tindrel, stars: high}
-- question: Which brand has the lowest price level, and what do buyers complain about?
-  sql: SELECT brand FROM marts.mart_brand_scorecard ORDER BY price_index LIMIT 1
-  reviews: {brand: Tindrel, stars: low}
-- question: Did Corvane lose share in shampoo this year, and what problems do customers report?
-  sql: SELECT share_change_points FROM marts.mart_brand_share WHERE period_type = 'year to date' AND category = 'Shampoo' AND brand = 'Corvane'
-  reviews: {brand: Corvane, category: Shampoo, stars: low}
-- question: How many units did Kestrelle sell in sunscreen this year, and why do people love it?
-  sql: SELECT units FROM marts.mart_brand_share WHERE period_type = 'year to date' AND category = 'Sunscreen' AND brand = 'Kestrelle'
-  reviews: {brand: Kestrelle, category: Sunscreen, stars: high}
+    - SELECT country FROM marts.mart_country_scorecard ORDER BY revenue_growth LIMIT 3
+    - SELECT country FROM marts.mart_country_scorecard ORDER BY units_growth LIMIT 3
+- question: How much of Italy's face cream revenue goes to Halcyra?
+  sql: SELECT revenue_share FROM marts.mart_country_brands WHERE country = 'Italy' AND category = 'Face cream' AND brand = 'Halcyra'
+- question: What do customers dislike about Avelisse face cream?
+  reviews: {brand: Avelisse, category: Face cream, stars: low}
+- question: Do Corvane buyers have trouble with leaking bottles?
+  reviews: {brand: Corvane, theme: packaging}
+- question: Is Juniper Vale sunscreen good for sensitive skin?
+  reviews: {brand: Juniper Vale, category: Sunscreen, theme: skin feel}
+- question: Why do people love Dewmarrow body wash?
+  reviews: {brand: Dewmarrow, category: Body wash, stars: high}
+- question: What do people in Japan say about Kestrelle?
+  reviews: {brand: Kestrelle, country: Japan}
+- question: Does Elmsworth shampoo actually do anything?
+  reviews: {brand: Elmsworth, category: Shampoo, theme: results}
+- question: How is the texture of Oakhollow face cream?
+  reviews: {brand: Oakhollow, category: Face cream, theme: texture}
+- question: What is Fennimore Bay's market share, and what do its happy customers say?
+  sql: SELECT market_share FROM marts.mart_brand_scorecard WHERE brand = 'Fennimore Bay'
+  reviews: {brand: Fennimore Bay, stars: high}
+- question: How much did Halcyra's revenue grow, and what do people complain about?
+  sql: SELECT revenue_growth FROM marts.mart_brand_scorecard WHERE brand = 'Halcyra'
+  reviews: {brand: Halcyra, stars: low}
+- question: Which brand has the best rating, and why do people like it?
+  sql: SELECT brand FROM marts.mart_brand_scorecard ORDER BY rating DESC LIMIT 1
+  reviews: {brand: Fennimore Bay, stars: high}
+- question: How many units of body wash did Tindrel sell this year, and what do critics say?
+  sql: SELECT units FROM marts.mart_brand_share WHERE period_type = 'year to date' AND category = 'Body wash' AND brand = 'Tindrel'
+  reviews: {brand: Tindrel, category: Body wash, stars: low}
+- question: What is Avelisse's return rate, and what do unhappy buyers mention?
+  sql: SELECT return_rate FROM marts.mart_brand_scorecard WHERE brand = 'Avelisse'
+  reviews: {brand: Avelisse, stars: low}

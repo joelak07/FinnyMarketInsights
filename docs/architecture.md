@@ -214,7 +214,7 @@ The internet is needed once, to download the Docker images and models. After tha
 
 The assistant is a thin layer over the answer tables and the review search index. It picks a route for each question, by comparing it with example questions:
 
-- **SQL:** “Which shampoo brands lost share this year?” The model writes a query, and the answer shows both the query and the result.
+- **SQL:** “Which shampoo brands lost share this year?” Code writes the query if it understands every word of the question, and the model writes the rest. The answer shows both the query and the result.
 - **Review search:** “What do people dislike about this shampoo?” It finds matching reviews and summarises them with the number of each one.
 - **Both:** “Why did this brand decline?” SQL finds when and where, then reviews from that period help explain it.
 
@@ -222,13 +222,14 @@ The model can read only the answer tables. Its query runs as a Postgres cursor, 
 
 Ollama runs in a container, so nothing has to be installed on the PC. The question model, Qwen2.5-Coder 1.5B, has an Apache 2.0 license and fits a 2 GB GPU. The search model, all-MiniLM, is tiny and runs on the processor. Many reviews share the same words, so 65,650 reviews need only 1,674 entries in the index, and an exact search is fast enough.
 
-**Measured result: 21 of 30 right.** An early version got 18 of 30 in a first exam. Those questions then became practice, and a new exam was written before the tuning and answered once after it. What helped most was giving the small model less to do:
+**Measured result: 25 of 30 right.** Two earlier versions got 18 and 21 of 30 in their own exams. Each time, the old questions became practice, and a new exam was written before the tuning. The version before the last tuning got 19 of 30 on the current exam. What helped most was giving the small model less to do:
 
 - It sees one table at a time instead of all of them.
 - Brand and product names are looked up in lists, not guessed.
+- Rankings, counts and price changes follow fixed patterns, so code writes those queries (`rankings.py`). If one word isn't understood, the model gets the question instead.
 - Code catches queries that are valid but wrong, such as a brand copied from an example.
 
-It still gets about one question in three wrong, so the dashboard never depends on it.
+In the exam, code answered 14 of the 18 questions about figures alone, all of them right. The model got the other four wrong, so the dashboard never depends on the assistant.
 
 ## Interview demos
 

@@ -1,48 +1,48 @@
 # Assistant score
 
-**21 of 30** with `qwen2.5-coder:1.5b`.
+**25 of 30** with `qwen2.5-coder:1.5b`.
 
 Made by `finny score` from the questions and right answers in
 [questions.yml](questions.yml). They were written before the last round of tuning,
-and nothing has been tuned on them. They ask nothing about countries or regions. An
-earlier version got 18 of 30 in a first exam, whose questions then became
+and nothing has been tuned on them. The version before that tuning got 19 of 30 on
+these questions. Two earlier exams, with 18 and 21 of 30 right, are now
 [practice](practice.yml).
 
 | Kind of question | Right | Asked |
 | --- | --- | --- |
-| sql | 10 | 18 |
+| sql | 14 | 18 |
 | reviews | 6 | 7 |
 | sql and reviews | 5 | 5 |
 
 | # | Question | Result |
 | --- | --- | --- |
-| 1 | Which company owns the brand with the best rating? | right |
-| 2 | Which three brands bring in the most money? | right |
-| 3 | What is Halcyra's market share? | right |
-| 4 | Which brands earned less than they did last year? | right |
-| 5 | Which brand's rating dropped the most since last year? | right |
-| 6 | How many brands are priced above the market average? | wrong figures |
-| 7 | Which brand got the fewest reviews this year? | right |
-| 8 | Which brand gained the most share in sunscreen this year? | right |
-| 9 | What was Avelisse's share of face cream in February 2026? | right |
-| 10 | Which category brings in the most revenue this year? | right |
-| 11 | Which brand leads the body wash category in units this year? | wrong figures |
-| 12 | What is the best-selling shampoo this year? | wrong figures |
-| 13 | How many sunscreens are on sale? | wrong figures |
-| 14 | Which Fennimore Bay product grew the most? | wrong figures |
-| 15 | Which products are new this year? | right |
-| 16 | What was the largest price rise for a Corvane product? | wrong figures |
-| 17 | How many units did Avelisse sell in the four weeks after its price changes in March 2026? | wrong figures |
-| 18 | How many negative reviews did Corvane get about scent? | no query |
-| 19 | What are Elmsworth customers unhappy with? | right |
-| 20 | What do buyers appreciate about Fennimore Bay face cream? | right |
-| 21 | Does Kestrelle shampoo smell nice? | right |
-| 22 | Does the pump on Juniper Vale bottles work? | right |
-| 23 | Is Avelisse worth the money according to its buyers? | right |
-| 24 | Did anyone say Halcyra did nothing for them? | wrong reviews |
-| 25 | Is Brackwater sunscreen sticky? | right |
-| 26 | What is Morrowfen's rating, and what are its worst reviews about? | right |
-| 27 | How much did Tindrel earn this year, and what do people like about it? | right |
-| 28 | Which brand has the lowest price level, and what do buyers complain about? | right |
-| 29 | Did Corvane lose share in shampoo this year, and what problems do customers report? | right |
-| 30 | How many units did Kestrelle sell in sunscreen this year, and why do people love it? | right |
+| 1 | Which two brands have the lowest return rate? | right |
+| 2 | How many brands grew this year? | right |
+| 3 | Which owner has the largest market share? | right |
+| 4 | How many units did Brackwater sell this year? | right |
+| 5 | What is the top sunscreen by revenue? | right |
+| 6 | Which body wash products sold fewer units than last year? | right |
+| 7 | How many face creams does Avelisse sell? | right |
+| 8 | Which four products of Castellan Brands earn the most? | right |
+| 9 | When was Kestrelle's newest product launched? | wrong figures |
+| 10 | Which category grew the fastest this year? | right |
+| 11 | Which brand had the biggest share of body wash in May 2026? | right |
+| 12 | How many Avelisse products got a price increase in March 2026? | right |
+| 13 | How many reviews complain about packaging this year? | right |
+| 14 | Which country has the most satisfied customers? | wrong figures |
+| 15 | How many units were sold in Brazil this year? | right |
+| 16 | What is Kestrelle's strongest category in Germany? | wrong figures |
+| 17 | Which three countries have the lowest growth? | right |
+| 18 | How much of Italy's face cream revenue goes to Halcyra? | wrong figures |
+| 19 | What do customers dislike about Avelisse face cream? | right |
+| 20 | Do Corvane buyers have trouble with leaking bottles? | right |
+| 21 | Is Juniper Vale sunscreen good for sensitive skin? | right |
+| 22 | Why do people love Dewmarrow body wash? | right |
+| 23 | What do people in Japan say about Kestrelle? | right |
+| 24 | Does Elmsworth shampoo actually do anything? | right |
+| 25 | How is the texture of Oakhollow face cream? | no reviews |
+| 26 | What is Fennimore Bay's market share, and what do its happy customers say? | right |
+| 27 | How much did Halcyra's revenue grow, and what do people complain about? | right |
+| 28 | Which brand has the best rating, and why do people like it? | right |
+| 29 | How many units of body wash did Tindrel sell this year, and what do critics say? | right |
+| 30 | What is Avelisse's return rate, and what do unhappy buyers mention? | right |

@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-from finny.assistant import measures, months, ollama, reviews, sql
+from finny.assistant import measures, months, ollama, rankings, reviews, sql
 from finny.assistant.months import RECENT, YEAR
 
 STARS = {"negative": "low", "positive": "high", "any": "any"}
@@ -27,7 +27,7 @@ OPINION_WORDS = {
     "negative": set(
         "dislike dislikes hate hates complain complains complaint complaints problem problems bad "
         "worst poor annoy annoys unhappy disappointed criticise critics criticism wrong irritation "
-        "irritate leak leaks leaked broken".split()
+        "irritate leak leaks leaked broken nothing useless".split()
     ),
     "positive": set(
         "like likes love loves enjoy enjoys praise praises best recommend happy fans favourite "
@@ -69,6 +69,15 @@ MORE = re.compile(
     r"|next( ones?)?)|(and )?(who|what|which) else|whats next"
 )
 MORE_ROWS = 10
+COMPARED_ROWS = 20  # As many as the page shows without scrolling.
+# "Compare it with the others" or "how does Corvane compare to its rivals".
+AGAINST_OTHERS = re.compile(
+    r"\W*(?:(?:and|so|ok|now|please|can you) )*(?:compare|how (?:does|do|is|are)) (?P<what>.*?)\s*"
+    r"(?:compared? |doing )?(?:with|to|against|vs|versus) (?:all )?(?:of )?(?:the |its |their )?"
+    r"(?:others?|rest|rivals|competitors|competition"
+    r"|other (?:ones|brands|products|countries|regions))(?: of them)?\W*",
+    re.IGNORECASE,
+)
 # The tables with one row for each name, so that a figure of one can be shown for all the others.
 ONE_ROW_EACH = {
     "mart_brand_scorecard": "brand",
@@ -97,6 +106,32 @@ YEARS_COMPARED = {
     "country": "revenue_last_year, revenue, revenue_growth, units_growth",
     "region": "revenue_last_year, revenue, revenue_growth, units_growth",
 }
+# "Which is performing best?" and "which one has the lowest rating?", after a list.
+OF_THE_LIST = re.compile(r"^\W*(?:(?:and|so|ok)\s+)?(?:which|what|who)\b", re.IGNORECASE)
+HIGHEST = set("best most highest top biggest largest strongest fastest greatest".split())
+LOWEST = set("worst least lowest smallest weakest slowest poorest".split())
+GROWING = set(
+    "perform performs performing performed doing growing grows grew fastest slowest".split()
+)
+SELLING = set("sell sells selling sold".split())
+NAME_COLUMNS = {
+    "product_name": "products",
+    "brand": "brands",
+    "country": "countries",
+    "region": "regions",
+}
+# "What shampoos do we have?" and "list our products"
+OUR_LIST = re.compile(
+    r"\W*(?:what|which|list|show)(?: me)?(?: are)?(?: all)?(?: of)?(?P<our> our| my)?"
+    r" (?P<what>[\w ]+?)(?P<have> (?:do|are) we (?:have|sell|selling|make|own|offer))?\W*",
+    re.IGNORECASE,
+)
+# Not "us", which is more often the United States.
+OUR = re.compile(r"\b(we|our|my)\b", re.IGNORECASE)
+WE_SOLD = re.compile(
+    r"\bhow (?:much|many (units)) (?:did|do|have) we (?:sell|sold|earn|earned|make|made)\b",
+    re.IGNORECASE,
+)
 # Any other word, such as "rating", asks for a figure of its own, which the model looks up.
 YEAR_WORDS = set(
     "compare compared comparison versus vs against difference between how does do did is it s the "
@@ -169,6 +204,10 @@ OF_WHAT = (
 NOT_BOTH = (
     "I'm not sure what to compare. Name two brands, two countries or two regions, such as "
     '"Compare Canada and India", or one and a year, such as "Compare Canada with last year".'
+)
+NO_OTHERS = (
+    "I'm not sure what to compare with the others. Name a brand, product, country or region, such "
+    'as "Compare Corvane with the others".'
 )
 NO_LIST = (
     "The last answer wasn't part of a list, so I don't know which others you mean. Name one, such "
@@ -268,6 +307,7 @@ class Names:
     categories: list[str]
     products: dict[str, tuple[str, str, str]] = field(default_factory=dict)
     places: dict[str, str] = field(default_factory=dict)  # Name: country or region
+    owners: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -280,6 +320,7 @@ class Reply:
     note: str = ""  # What the figures cover, when the question left that open.
     message: str = ""  # Instead of an answer, when it wasn't a question about the market.
     parts: list[Part] = field(default_factory=list)
+    listed: Reply | None = None  # The list that this one was picked from.
 
 
 def load() -> tuple[Names, dict[str, str], date]:
@@ -301,6 +342,7 @@ def load() -> tuple[Names, dict[str, str], date]:
         ) | dict.fromkeys(
             column("SELECT region FROM marts.mart_region_scorecard ORDER BY region"), "region"
         )
+        names.owners = column("SELECT DISTINCT owner FROM marts.mart_brand_scorecard")
         today = column("SELECT max(report_date) FROM marts.mart_product_yoy")[0]
         return names, sql.tables(db), today
 
@@ -1007,6 +1049,50 @@ def _look_up(question: str, names: Names) -> Reply | None:
     return Reply(question, figures=sql.run(found.query), note=lacking, parts=[part])
 
 
+def _ranked_or_counted(question: str, names: Names, today: date) -> Reply | None:
+    """Rankings, lists and counts, such as "Which two sunscreens sold the most?"."""
+    if RECENT.search(question) or SAYING.search(question):
+        return None
+    about = _subject(question, names)
+    owners = [name for name in names.owners if name.lower() in question.lower()]
+    month = months.named(question, today)
+    if len(month) > 1:
+        return None
+    text = months.NAMED.sub(" ", question) if month else question
+    for name in (about.product, *owners, *about.brands, *about.countries, *about.regions):
+        if name:
+            text = re.sub(re.escape(name), " ", text, flags=re.IGNORECASE)
+    if about.category:
+        kind_of = rf"\b{re.escape(about.category)}(?:e?(s))?\b"
+        text = re.sub(kind_of, lambda m: f"category_{m[1] or ''}", text, flags=re.IGNORECASE)
+    scope = rankings.Scope(
+        about.brands,
+        owners,
+        about.countries,
+        about.regions,
+        about.category,
+        about.product,
+        months.first_day(month[0]) if month else None,
+    )
+    found = rankings.find(text, scope, today.year)
+    if not found:
+        return None
+    note = found.note
+    if found.table not in ("mart_price_impact", "mart_review_themes") and not month:
+        note = "This year so far."
+        if "last_year" in found.sql:
+            note = "This year so far, compared with the same dates last year."
+    figures = sql.run(found.sql)
+    if not figures.error and all(value is None for row in figures.rows for value in row):
+        return Reply(question, message="None. Nothing in the data fits that.")
+    asked = re.search(r" LIMIT (\d+)$", found.sql)
+    if asked and len(figures.rows) < int(asked[1]) < rankings.LISTED_ROWS:
+        count = len(figures.rows)
+        note = f"Only {count} {'fits' if count == 1 else 'fit'} that. {note}".strip()
+    part = Part(question, "figures", found.table, [])
+    return Reply(question, figures=figures, note=note, parts=[part])
+
+
 def others(question: str, earlier: Reply | None) -> Reply | None:
     """Continue the list of the answer before, for "What about others?". None if it isn't that.
 
@@ -1023,7 +1109,178 @@ def others(question: str, earlier: Reply | None) -> Reply | None:
         return Reply(question, message="That was the whole list." if whole else NO_LIST)
     if not figures.rows:
         return Reply(question, message="There are no others. That was the whole list.")
-    return Reply(earlier.question, figures=figures, parts=earlier.parts)
+    return Reply(earlier.question, figures=figures, parts=earlier.parts, listed=earlier.listed)
+
+
+def against_others(question: str, earlier: Reply | None, names: Names) -> Reply | None:
+    """Put a name next to the others, for "compare it with the others". None if it isn't that."""
+    question = with_full_places(question)
+    asked = AGAINST_OTHERS.fullmatch(question)
+    if not asked:
+        return None
+    about, before = _subject(asked["what"], names), question
+    if not about:
+        figures = earlier.figures if earlier else None
+        if not figures or not figures.rows:
+            return Reply(question, message=NO_OTHERS)
+        limit = re.search(r"\bLIMIT (\d+)(?: OFFSET \d+)?$", figures.query, re.IGNORECASE)
+        if limit:
+            # The same ranking, but further down. The name is at the top of it.
+            most = max(COMPARED_ROWS, int(limit[1]) + MORE_ROWS)
+            shown = sql.run(f"{figures.query[: limit.start()]}LIMIT {most}")
+            return Reply(
+                earlier.question,
+                figures=shown,
+                note=f"The first {most}." if len(shown.rows) == most else "",
+                parts=earlier.parts,
+                listed=earlier.listed,
+            )
+        if len(figures.rows) > 1:
+            return Reply(question, message="The last answer already shows them side by side.")
+        before = with_full_places(earlier.question)
+        if RECENT.search(before) or months.NAMED.search(before):
+            return Reply(question, message=NO_OTHERS)
+        about = _subject(before, names)
+        if not about:
+            about = _subject(" ".join(map(str, figures.rows[0])), names)
+
+    wanted = measures.named(before)[0]
+    about.by = ""
+    if about.product:
+        # Every product of the category would be a long list, so show the biggest ones.
+        category = names.products[about.product][2]
+        name, kind = (value.replace("'", "''") for value in (about.product, category))
+        table = "mart_product_yoy"
+        query = (
+            f"SELECT product_name, {', '.join(measures.OVERVIEW[table])} FROM {table}\n"
+            f"WHERE category = '{kind}'\n"
+            f"ORDER BY (product_name = '{name}') DESC, revenue DESC LIMIT {COMPARED_ROWS}"
+        )
+        note = f"{about.product}, then the biggest others in {category.lower()}."
+    else:
+        if about.brands:
+            about.brands, about.every_brand = [], True
+        elif about.countries:
+            about.countries = [n for n, kind in names.places.items() if kind == "country"]
+        elif about.regions:
+            about.regions = [n for n, kind in names.places.items() if kind == "region"]
+        else:
+            return Reply(question, message=NO_OTHERS)
+        found = measures.look_up(about, wanted)
+        if not found.query:
+            return Reply(question, message=NO_OTHERS)
+        table, query, note = found.table, found.query, ""
+    part = Part(question, "figures", table, [])
+    return Reply(before, figures=sql.run(query), note=note, parts=[part])
+
+
+def from_list(question: str, earlier: Reply | None, names: Names) -> Reply | None:
+    """Pick from the list of the answer before, for "which is performing best?".
+
+    Only the names in that list count, so the query is made here and not by the model.
+    """
+    # "And the worst?" is about the same list.
+    source = earlier.listed if earlier and earlier.listed else earlier
+    if not source or not source.figures or not OF_THE_LIST.match(question):
+        return None
+    shown = source.figures
+    found = [column for column in NAME_COLUMNS if column in shown.columns]
+    before = with_full_places(source.question)
+    if len(shown.rows) < 2 or not found or RECENT.search(before) or months.NAMED.search(before):
+        return None
+    column = found[0]
+    chosen = [row[shown.columns.index(column)] for row in shown.rows]
+    if (len(found) > 1 and column != "product_name") or len(set(chosen)) < len(chosen):
+        return None
+
+    wanted, text = measures.named(question)
+    said = set(re.findall(r"[a-z]+", question.lower()))
+    left = set(re.findall(r"[a-z]+", text.lower())) - FILLER - HIGHEST - LOWEST - GROWING - SELLING
+    left -= set("which who one ones these those list above has have been year".split())
+    low, high = said & LOWEST, said & HIGHEST
+    if left or re.search(r"\d", question) or bool(low) == bool(high) or len(wanted) > 1:
+        return None
+    by_growth = said & GROWING or (low and not said & SELLING)
+    figure = wanted[0] if wanted else "revenue_growth" if by_growth else "revenue"
+    columns = ["revenue", "revenue_growth"] if figure == "revenue_growth" else [figure]
+
+    if column == "product_name":
+        if figure not in measures.KNOWN["mart_product_yoy"]:
+            return None
+        table = "mart_product_yoy"
+        query = (
+            f"SELECT product_name, {', '.join(columns)} FROM {table}"
+            f" WHERE {measures.listed(column, chosen)}"
+        )
+    else:
+        about = _subject(before, names)
+        about.by = ""
+        if column == "brand":
+            about.brands, about.every_brand = chosen, False
+        elif column == "country":
+            about.countries, about.regions = chosen, []
+        else:
+            about.countries, about.regions = [], chosen
+        lookup = measures.look_up(about, columns)
+        if lookup.missing or not lookup.query:
+            return None
+        table, query = lookup.table, lookup.query
+    # Few returns are good, so the best return rate is the lowest one.
+    upwards = bool(low) != (figure == "return_rate" and bool(said & {"best", "worst"}))
+    several = said & {"are", "were", "ones", "have"}
+    figures = sql.run(
+        f"SELECT * FROM (\n{query}\n) AS listed\nWHERE {figure} IS NOT NULL\n"
+        f"ORDER BY {figure} {'ASC' if upwards else 'DESC'} LIMIT {5 if several else 1}"
+    )
+    meant = (
+        f"Which of these {len(chosen)} {NAME_COLUMNS[column]} {'have' if several else 'has'} the "
+        f"{'lowest' if upwards else 'highest'} {measures.titles([figure])}?"
+    )
+    note = ""
+    if figure == "revenue_growth" and not wanted:
+        note = 'By growth on last year. For size, ask "which sells the most?"'
+    part = Part(meant, "figures", table, [])
+    return Reply(
+        meant, figures=figures, note=note, parts=[part], listed=None if several else source
+    )
+
+
+def our_list(question: str, ours: list[str], names: Names) -> Reply | None:
+    """The brands or products of the analyst's own company, for "what shampoos do we have?"."""
+    asked = OUR_LIST.fullmatch(question.strip())
+    if not asked or not (asked["our"] or asked["have"]):
+        return None
+    what = asked["what"].strip()
+    category = mentioned(what, names).category
+    if _without_names(what, names) - {"products", "product", "brands", "brand"}:
+        return None
+    if re.search(r"\bbrands?\b", what, re.IGNORECASE) and not category:
+        table, shown = "mart_brand_scorecard", "brand, revenue, revenue_growth"
+    else:
+        table, shown = "mart_product_yoy", "product_name, revenue, revenue_growth"
+    where = measures.listed("brand", ours)
+    where += f" AND {measures.listed('category', [category])}" if category else ""
+    return Reply(
+        question,
+        figures=sql.run(f"SELECT {shown} FROM {table} WHERE {where} ORDER BY revenue DESC"),
+        note=f"Only your brands: {', '.join(ours)}.",
+        parts=[Part(question, "figures", table, [])],
+    )
+
+
+def with_our_brands(question: str, ours: list[str], names: Names) -> str:
+    """Put the company's brands in the place of "we", if the figures can then be looked up."""
+
+    def put(said: re.Match) -> str:
+        return " and ".join(ours) + ("" if said[0].lower() == "we" else "'s")
+
+    text = WE_SOLD.sub(lambda m: f"what is the {m[1] or 'revenue'} of we", question)
+    text = OUR.sub(put, re.sub(r"\b(our|my) brands?\b", "we", text, flags=re.IGNORECASE))
+    if text == question or _named(question, names).get("brand"):
+        return question
+    wanted, left, _ = _split_measures(text, names)
+    doing = re.search(r"\b(doing|do|perform\w*)\b", text, re.IGNORECASE)
+    return text if not left and (wanted or doing) else question
 
 
 def _query_for_others(query: str) -> str:
@@ -1061,7 +1318,8 @@ def answer(question: str) -> Reply:
     names, known, today = load()
     reply = _months(question, names, today) or _risen_or_fallen(question, names)
     reply = reply or _look_up(question, names)
-    if reply := reply or _share_in_a_place(question, names):
+    reply = reply or _share_in_a_place(question, names)
+    if reply := reply or _ranked_or_counted(question, names, today):
         return reply
     if COMPARE.search(question):
         if figures := _comparison(question, names):
@@ -1084,6 +1342,10 @@ def answer(question: str) -> Reply:
         return Reply(question, message=NO_SUCH_SPLIT)
     for part in reply.parts:
         if part.source == "figures":
+            ranked = _ranked_or_counted(part.text, names, today)
+            if ranked and ranked.figures:
+                reply.figures, reply.note = ranked.figures, ranked.note
+                continue
             reply.figures = _figures(part.text, part.ranked, part.kind, names, known, today)
             if asked := RECENT.search(part.text):
                 count, end, _ = months.window(asked, today)

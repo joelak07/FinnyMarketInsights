@@ -513,6 +513,11 @@ def respond(question: str, chat: list[dict]) -> dict:
             turn["continues"] = bool(more.parts)
             turn["meant"] = earlier["meant"] if more.parts else question
             turn["reply"] = more
+        elif whole := answer.against_others(question, earlier.get("reply"), names):
+            turn["meant"], turn["reply"] = whole.question, whole
+            turn["compared"] = bool(whole.parts)
+        elif picked := answer.from_list(question, earlier.get("reply"), names):
+            turn["meant"], turn["reply"] = picked.question, picked
         else:
             turn["meant"] = (
                 answer.compared(question, earlier.get("reply"), names)
@@ -522,7 +527,11 @@ def respond(question: str, chat: list[dict]) -> dict:
             )
             if turn["meant"] == answer.with_full_places(question):
                 turn["meant"] = answer.with_subject(question, earlier.get("reply"), names)
-            turn["reply"] = answer.answer(turn["meant"])
+            ours = my_brands()
+            turn["reply"] = answer.our_list(turn["meant"], ours, names)
+            if not turn["reply"]:
+                turn["meant"] = answer.with_our_brands(turn["meant"], ours, names)
+                turn["reply"] = answer.answer(turn["meant"])
     except OSError:
         turn["error"] = (
             "The assistant is not running. Start it with: "
@@ -549,6 +558,7 @@ def show_turn(number: int, turn: dict) -> None:
             return
         if turn["meant"] != turn["question"]:
             start = "The others for" if turn.get("continues") else "Understood as"
+            start = "Next to the others, for" if turn.get("compared") else start
             st.caption(f"{start}: {plain(turn['meant'])}")
         reply = turn["reply"]
         if reply.message:
@@ -630,7 +640,7 @@ def shown(name: str, value) -> str:
     if number == "percent":
         return f"{value:.1%}"
     if number == "dollar":
-        return f"${value:,.2f}"
+        return f"{'-' if value < 0 else ''}${abs(value):,.2f}"
     if number and number.startswith("%"):
         return number % value
     return f"{value:,.2f}".rstrip("0").rstrip(".") if isinstance(value, float) else f"{value:,}"
@@ -678,6 +688,11 @@ _COLUMNS = {
     "revenue_before": ("Revenue before", "dollar"),
     "units_before": ("Units before", "localized"),
     "units_after": ("Units after", "localized"),
+    "units_difference": ("Difference in units", "localized"),
+    "revenue_difference": ("Difference in revenue", "dollar"),
+    "return_rate_change": ("Return rate change", "percent"),
+    "price_change": ("Price change", "percent"),
+    "change_date": ("Changed on", None),
     "units_change": ("Change in units", "percent"),
     "others_units_change": ("Other brands", "percent"),
     "revenue_change": ("Change in revenue", "percent"),
