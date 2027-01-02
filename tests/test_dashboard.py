@@ -107,9 +107,14 @@ def test_the_question_page_says_when_the_models_are_off(monkeypatch):
 
     monkeypatch.setattr(ollama, "URL", "http://127.0.0.1:9")
     page = open_page("Ask Finny!")
-    page.chat_input[0].set_value("Which brand is the cheapest?").run()
+    page.chat_input[0].set_value("What do people say about Corvane?").run()
     assert not page.exception
     assert "not running" in page.error[0].value
+    # Code writes this query, so it needs no model.
+    page.chat_input[0].set_value("Which brand is the cheapest?").run()
+    assert not page.exception
+    assert len(page.error) == 1  # Still only the one from before.
+    assert "price_index" in page.code[0].value
 
 
 @pytest.mark.assistant
